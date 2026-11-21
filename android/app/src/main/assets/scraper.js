@@ -1,6 +1,6 @@
 // scraper.js — keiba_scraper.py（PC版）の解析・整形を移植したもの。
 // アプリの WebView が各ページを開いたあとにこのファイルを注入し、KS.xxx(document) を呼ぶ。
-// PC版の解析を直したときは、ここも同じように直す（android/README の「PC版との対応」参照）。
+// PC版の解析を直したときは、ここも同じように直す（docs/development.md の「PC版と Android版の対応」参照）。
 (function (global) {
   "use strict";
 
