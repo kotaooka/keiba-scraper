@@ -7,7 +7,8 @@ __pycache__/
 # エディタ・ツール設定
 .vs/
 .vscode/
-.claude/
+.claude/*
+!.claude/settings.json
 
 # 実行時の生成物（スクレイピング結果）
 output/
