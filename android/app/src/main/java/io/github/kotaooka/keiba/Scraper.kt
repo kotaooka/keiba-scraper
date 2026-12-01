@@ -47,6 +47,7 @@ class Scraper(
         const val TIMEOUT_SELECTOR = 10_000L  // 要素出現待機 (ms)
         const val RETRY = 2                   // ページ取得の試行回数
         const val REQUEST_INTERVAL = 2_000L   // サイトへのアクセス間隔の下限 (ms)。サーバ負荷を避けるため短くしない
+        const val KEIBAGO_INTERVAL = 10_000L  // keiba.go.jp を開く前にあける間隔 (ms)。robots.txt の Crawl-delay に合わせる。短くしない
 
         // netkeiba の競馬場コード（scraper.js の KEIBA_CODES と同じ）
         val KEIBA_CODES = linkedMapOf(
@@ -106,9 +107,10 @@ class Scraper(
         }
     }
 
-    /** 前回のアクセスから REQUEST_INTERVAL たつまで待つ（ページ遷移・表の切替の前に必ず呼ぶ） */
-    private suspend fun waitInterval() {
-        val rest = REQUEST_INTERVAL - (SystemClock.elapsedRealtime() - lastAccess)
+    /** 前回のアクセスから REQUEST_INTERVAL（keiba.go.jp を開くときは KEIBAGO_INTERVAL）たつまで待つ（ページ遷移・表の切替の前に必ず呼ぶ） */
+    private suspend fun waitInterval(url: String = "") {
+        val interval = if ("://www.keiba.go.jp/" in url) KEIBAGO_INTERVAL else REQUEST_INTERVAL
+        val rest = interval - (SystemClock.elapsedRealtime() - lastAccess)
         if (rest > 0) delay(rest)
         lastAccess = SystemClock.elapsedRealtime()
     }
@@ -116,7 +118,7 @@ class Scraper(
     /** ページを開く。失敗時は RETRY 回まで再試行し、最後は false を返す */
     private suspend fun load(url: String): Boolean {
         for (attempt in 1..RETRY) {
-            waitInterval()
+            waitInterval(url)
             val done = CompletableDeferred<String>()
             pageLoaded = done
             web.loadUrl(url)
@@ -143,7 +145,7 @@ class Scraper(
      */
     private suspend fun fetchHtml(url: String): String? {
         for (attempt in 1..RETRY) {
-            waitInterval()
+            waitInterval(url)
             val html = withContext(Dispatchers.IO) {
                 runCatching {
                     val con = (URL(url).openConnection() as HttpURLConnection).apply {

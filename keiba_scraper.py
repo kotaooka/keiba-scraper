@@ -133,6 +133,7 @@ TIMEOUT_PAGE     = 20000  # ページロード待機 (ms)
 TIMEOUT_SELECTOR = 10000  # セレクタ出現待機 (ms)
 RETRY            = 2      # ページ取得の試行回数
 REQUEST_INTERVAL = 2.0    # サイトへのアクセス間隔の下限 (秒)。サーバ負荷を避けるため短くしない
+KEIBAGO_INTERVAL = 10.0   # keiba.go.jp を開く前にあける間隔 (秒)。robots.txt の Crawl-delay に合わせる。短くしない
 
 # 判断の基準・件数など（Android版の scraper.js の CONFIG・Kotlin の Config と同じ値。tests/test_config.py で確かめる）
 PAYBACK_MAX_ODDS = 1.1     # 複勝・ワイドでオッズの下限がこれ以下の組は、当たってもほぼ元返し（指示文で選ばないよう伝える）
@@ -224,10 +225,12 @@ def ask_choice(prompt, n, default=None):
 _last_access = 0.0
 
 
-def wait_interval():
-    """前回のアクセスから REQUEST_INTERVAL 秒たつまで待つ（ページ遷移・表の切替の前に必ず呼ぶ）"""
+def wait_interval(url=""):
+    """前回のアクセスから REQUEST_INTERVAL 秒（keiba.go.jp を開くときは KEIBAGO_INTERVAL 秒）たつまで待つ
+    （ページ遷移・表の切替の前に必ず呼ぶ）"""
     global _last_access
-    rest = REQUEST_INTERVAL - (time.monotonic() - _last_access)
+    interval = KEIBAGO_INTERVAL if "://www.keiba.go.jp/" in url else REQUEST_INTERVAL
+    rest = interval - (time.monotonic() - _last_access)
     if rest > 0:
         time.sleep(rest)
     _last_access = time.monotonic()
@@ -237,7 +240,7 @@ def fetch_page(page, url, wait_selector=None, timeout=TIMEOUT_PAGE):
     """ページを開いて HTML を返す。失敗時は RETRY 回まで再試行し、最後は None を返す"""
     for attempt in range(1, RETRY + 1):
         try:
-            wait_interval()
+            wait_interval(url)
             page.goto(url, wait_until="domcontentloaded", timeout=timeout)
             if wait_selector:
                 try:
@@ -267,7 +270,7 @@ def fetch_html(page, url):
     結果ページのように、HTML の時点で中身が入っているページだけに使う。アクセス間隔は fetch_page と同じく守る。失敗時は None"""
     for attempt in range(1, RETRY + 1):
         try:
-            wait_interval()
+            wait_interval(url)
             resp = page.request.get(url, timeout=TIMEOUT_PAGE)
             if resp.ok:
                 return decode_html(resp.body(), resp.headers.get("content-type", ""))
