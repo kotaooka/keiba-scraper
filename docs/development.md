@@ -35,7 +35,7 @@ docs/                     説明書と画面例（記録の形式は record-form
 | 対話（`run.bat`） | `ui.html`・`ui.css`・`js/`（画面）と `MainActivity.kt`（画面との受け渡し） |
 | — | `Reservations.kt`・`Receivers.kt`・`CollectService.kt`（通知・自動収集・締切前の確認・結果の自動取得）、`Backup.kt`（自動バックアップ）、`Updater.kt`（更新）、`Config.kt`（設定値）、`ErrorLog.kt`（エラーの記録） |
 
-- 解析を直すときは、`keiba_scraper.py` と `scraper.js` の両方を同じように直す。予想の条件の既定値（`BUDGET`・`MAX_BETS`・`EV_MIN`・`BET_MODE`・`HIT_MIN`・`HIT_EV_MIN` ↔ `DEFAULT_SETTINGS`）・競馬場コード・アクセス間隔（`REQUEST_INTERVAL`）も両方にある
+- 解析を直すときは、`keiba_scraper.py` と `scraper.js` の両方を同じように直す。予想の条件の既定値（`BUDGET`・`MAX_BETS`・`EV_MIN`・`BET_MODE`・`HIT_MIN`・`HIT_EV_MIN` ↔ `DEFAULT_SETTINGS`）・競馬場コード・アクセス間隔（`REQUEST_INTERVAL`、keiba.go.jp を開く前の `KEIBAGO_INTERVAL`。PC版 ↔ `Scraper.kt`）も両方にある
 - 予想の記録と答え合わせも両方にある（PC版の `parse_ai_block`・`parse_result`・`settle_bets`・`horse_rows`・`compute_summary` ↔ `scraper.js` の `parseAiBlock`・`parseResult`・`settleBets`・`horseRows`・`computeSummary`）。95%区間のブートストラップは、`scraper.js` に Python の `random.Random` と同じ乱数（MT19937）を移植しているので、同じ記録なら同じ値になる。記録の形式も同じなので、Android版の書き出しを PC版の `import` で取り込める
 - オッズの注記（`odds_notes` ↔ `oddsNotes`）も両方にある
 - AI なしの目安（`marketPicks`・補正した Harville 法 `harvilleDiscounted`）は Android版だけにある。記録の `市場買い目` の答え合わせと集計（`settle_bets`・`compute_summary` の `market_bets`）は両方にある

@@ -446,7 +446,7 @@ function startCollect(venue, race) {
   }
   card.append(ul);
   body.append(card);
-  body.append(el("p", "note", "サイトに負荷をかけないよう、アクセスごとに2秒あけています。1レースで30秒〜1分ほどかかります"));
+  body.append(el("p", "note", "サイトに負荷をかけないよう、アクセスごとに2秒（keiba.go.jp は10秒）あけています。1レースで40秒〜1分ほどかかります"));
   const pv = el("button", "btn secondary preview-btn"); pv.id = "previewBtn"; pv.onclick = togglePreview;
   body.append(pv); renderPreviewBtn();
 
