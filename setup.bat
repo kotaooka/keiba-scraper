@@ -1,5 +1,4 @@
 @echo off
-rem First-time setup: create venv, install packages and Chromium.
 cd /d "%~dp0"
 
 set PY=

@@ -1,8 +1,3 @@
-// 予想の条件・ケリー基準・通知と自動収集の予約・設定の画面・日付の操作と起動時の処理
-// ui.html から順に読み込む（ふつうの <script> なので、上のファイルの const や function はそのまま使える）。
-// 読み込む順番に意味がある（ui-core → ui-result → ui-records → ui-settings）。起動時の処理は ui-settings.js の最後
-// ===== 予想の条件（予算・点数・期待値の下限） =====
-// AI への指示文に入れる。送る・コピーするときの値で指示文を書き直すので、収集済みのレースにもそのまま効く
 const BET_KEY = "keiba-bet-settings";
 const BET_LIMITS = { budget: [100, 100000, 100], max_bets: [1, 10, 1], ev_min: [1.0, 3.0, 0.05], hit_min: [10, 80, 5], hit_ev_min: [0.5, 1.5, 0.05] };
 function betSettings() {
@@ -13,11 +8,9 @@ function betSettings() {
   v.ev_min = Math.round(v.ev_min * 100) / 100;
   v.hit_ev_min = Math.round(v.hit_ev_min * 100) / 100;
   if (!["ev", "hit", "both"].includes(v.mode)) v.mode = d.mode;
-  // 1点100円なので、点数は予算で買える数まで
   v.max_bets = Math.min(v.max_bets, Math.floor(v.budget / 100));
   return v;
 }
-// 指示文（設定画面で書き換えたもの。未設定なら既定の指示文）
 const PROMPT_KEY = "keiba-prompt";
 function promptTemplate() { const t = store.get(PROMPT_KEY, null); return t && t.trim() ? t : null; }
 const fmtEv = (v) => (window.KS ? KS.fmtEv(v) : String(v));
@@ -27,7 +20,6 @@ function betSummary(b) {
   if (b.mode === "both") return `期待値重視と的中重視の両方（それぞれ予算 ${yen(b.budget)}・最大${b.max_bets}点）`;
   return `予算 ${yen(b.budget)}・最大${b.max_bets}点・${b.mode === "ev" ? `期待値重視（${ev}）` : `的中重視（${hit}）`}`;
 }
-// 送る・コピー・表示するテキスト（指示文を今の条件で書き直したもの）
 function textFor(res) {
   if (!window.KS) return res.text;
   let t = KS.withSettings(res.text, Object.assign({}, betSettings(), { template: promptTemplate() }));
@@ -54,7 +46,6 @@ function renderSettings() {
   const card = el("div", "card");
   const save = (k, v) => { const cur = store.get(BET_KEY, {}); cur[k] = v; store.set(BET_KEY, cur); renderSettings(); };
 
-  // 買い方
   const f0 = el("div", "field");
   f0.append(el("label", null, "買い方"), el("p", "hint", "両方にすると、1回の回答で2通りの買い目を出させ、別々に記録・答え合わせします"));
   const seg = el("div", "seg3 wide");
@@ -64,7 +55,6 @@ function renderSettings() {
   f0.append(seg);
   card.append(f0);
 
-  // 予算
   const f1 = el("div", "field");
   f1.append(el("label", null, "予算"), el("p", "hint", b.mode === "both" ? "1レースで使う金額（期待値重視・的中重視それぞれに）。1点は100円単位" : "1レースで使う金額。1点は100円単位"));
   f1.append(stepper(yen(b.budget), b.budget <= 100, b.budget >= 100000,
@@ -76,7 +66,6 @@ function renderSettings() {
   f1.append(picks1);
   card.append(f1);
 
-  // 点数
   const f2 = el("div", "field");
   f2.append(el("label", null, "最大点数"), el("p", "hint", b.mode === "ev" ? "買い目の数の上限。期待値の高い順にこの点数まで選びます"
     : b.mode === "hit" ? "買い目の数の上限。推定的中率の高い順にこの点数まで選びます" : "買い目の数の上限（期待値重視・的中重視それぞれに）"));
@@ -86,7 +75,6 @@ function renderSettings() {
   if (maxByBudget < 10) f2.append(el("p", "note", `予算 ${yen(b.budget)} では ${maxByBudget}点まで（1点100円）`));
   card.append(f2);
 
-  // 期待値の下限
   const f3 = el("div", "field");
   f3.append(el("label", null, b.mode === "both" ? "期待値重視：期待値の下限" : "期待値の下限"), el("p", "hint", "これ未満の買い目は選ばず、無ければ「見送り」にします"));
   f3.append(stepper(fmtEv(b.ev_min), b.ev_min <= 1.0, b.ev_min >= 3.0,
@@ -111,7 +99,6 @@ function renderSettings() {
   }
   body.append(card);
 
-  // 賭け金の目安（ケリー基準）：AI の予想欄に、買い目ごとの金額の目安を出す
   const kc = el("div", "card");
   kc.append(el("h3", null, "賭け金の目安（ケリー基準）"));
   const k = kellySettings();
@@ -138,14 +125,12 @@ function renderSettings() {
   body.append(kc);
   function saveKelly(key, v) { const cur = store.get(KELLY_KEY, {}); cur[key] = v; store.set(KELLY_KEY, cur); renderSettings(); }
 
-  // 指示文のうち条件が入る行
   const pc = el("div", "card");
   pc.append(el("h3", null, "指示文に入る文"));
   const lines = (window.KS ? KS.promptText(Object.assign({}, b, { template: promptTemplate() })) : "").split("\n").filter((l) => /\d+円|期待値|的中重視/.test(l)).slice(0, 6);
   pc.append(el("pre", "prompt-preview", lines.join("\n")));
   body.append(pc);
 
-  // 指示文の編集
   const tc = el("div", "card");
   const th = el("h3", null, "指示文");
   if (promptTemplate()) th.append(el("span", "badge mod", "書き換え中"));
@@ -159,7 +144,7 @@ function renderSettings() {
   const psave = el("button", "btn secondary", "指示文を保存");
   psave.onclick = () => {
     let t = ta.value.trim();
-    if (!t.startsWith("【AIへの指示】")) t = "【AIへの指示】\n" + t;  // 見出しは書き直しの目印なので必ず付ける
+    if (!t.startsWith("【AIへの指示】")) t = "【AIへの指示】\n" + t;
     if (t.trim() === KS.PROMPT_TEXT.trim()) { store.set(PROMPT_KEY, null); toast("既定の指示文と同じなので、既定に戻しました"); renderSettings(); return; }
     store.set(PROMPT_KEY, t);
     toast(t.includes("#PRED") ? "指示文を保存しました" : "保存しました（#PRED の指示が無いので、記録は読めません）");
@@ -176,9 +161,6 @@ function renderSettings() {
   body.append(reset);
   body.append(el("p", "note", "既定値は、買い方：両方・予算 1,000円・最大3点・期待値 1.2・的中重視の推定的中率 30%以上・的中重視の期待値 0.9 です（PC版の BET_MODE・BUDGET・MAX_BETS・EV_MIN・HIT_MIN・HIT_EV_MIN と同じ）。指示文の書き換えは戻りません"));
 }
-// ===== 賭け金の目安（ケリー基準） =====
-// 1点だけ買うときの最適な割合 f = (p×o − 1) ÷ (o − 1)（p=的中率、o=オッズ。複勝・ワイドは下限）。
-// その frac 倍を資金に掛け、100円単位に切り捨てる。同時に何点も買うときは本来もっと小さくなるので、合計も並べる
 const KELLY_KEY = "keiba-kelly";
 const KELLY_DEFAULT = { frac: 0.25, bankroll: 30000 };
 function kellySettings() {
@@ -205,8 +187,6 @@ function stepper(label, minDisabled, maxDisabled, dec, inc) {
   return w;
 }
 
-// ===== 通知・自動収集の予約 =====
-// Kotlin 側（Reservations）が持つ予約の写し。キーは cacheKey と同じ
 let reservations = {};
 function loadReservations() {
   try { reservations = {}; for (const r of JSON.parse(Native.getReservations() || "[]")) reservations[r.key] = r; } catch (e) { reservations = {}; }
@@ -291,14 +271,12 @@ function removeReserve(key) { Native.removeReservation(key); loadReservations();
 function closeSheet() { $("sheet").classList.add("hidden"); $("sheetScrim").classList.add("hidden"); }
 $("sheetScrim").onclick = closeSheet;
 
-// 通知から開いたとき（Kotlin から呼ばれる）
 function openFromNotification(p) {
   if (!p || !p.r) return;
   const r = p.r;
   closeSheet();
   if (state.screen === "collect" && state.job) { Native.cancel(); state.job = null; }
   state.parent = null; state.fromRecords = false; state.back = null;
-  // 答え合わせの通知：予想の記録を開く（取れていなければその場で取りに行く）
   if (p.type === "records" || p.type === "fetch") {
     mergeRaceResults();
     showRecords();
@@ -314,14 +292,12 @@ function openFromNotification(p) {
   if (p.type === "collect" && !c) { startCollect(r.venue, race); return; }
   if (c) {
     showResult(r.venue, race, c);
-    // 通知の「AI へ送る」：開いてそのまま、前回の送り先へ送る
     if (p.type === "send") { markSent(r.venue, race); Native.share(textFor(c), false); }
     return;
   }
   goHome(); renderVenues();
 }
 
-// 自動収集の結果を収集済みの記録へ取り込む
 function mergeBackgroundResults() {
   let list = [];
   try { list = JSON.parse(Native.takeBackgroundResults() || "[]"); } catch (e) { logError("裏で集めたレースの読み込み", e); }
@@ -333,13 +309,11 @@ function mergeBackgroundResults() {
     c[x.key] = { at: x.at, text: x.text, info: x.info, diff, result: (prev && prev.result) || null };
   }
   writeCache(c);
-  // 裏で集めたレースもデータとして記録する（キーは 日付|競馬場|レース番号）
   for (const x of list) { const [d, v, n] = String(x.key).split("|"); if (d && v && n) ensureDataRecord(d, v, +n, c[x.key], ""); }
 }
 
 function goHome() {
   state.job = null; state.result = null; state.fromRecords = false; state.parent = null;
-  // 記録から別の日のレースを開いていたら、一覧の日付に戻す
   if (state.homeDate) { state.date = state.homeDate; state.homeDate = null; renderDate(); }
   showScreen("home");
   if (state.listStale || state.listDate !== state.date) loadRaceList(); else renderRaces();
@@ -347,16 +321,13 @@ function goHome() {
 
 function toast(msg) {
   const t = $("toast"); t.textContent = msg;
-  // 結果画面は下に固定のボタンがあるので、その上に出す
   t.classList.toggle("over-bar", state.screen === "result" && !!document.querySelector(".send-bar"));
   t.classList.add("show");
   clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove("show"), 1600);
 }
 
-// ===== 見出しのボタン =====
 $("prefsBtn").onclick = showPrefs;
 $("recordsTop").onclick = () => { state.parent = null; showRecords(); };
-// 収集用の WebView が開いているページを画面の下半分に出す（読み取れないときの確認用）
 function togglePreview() { setPreview(!state.debug); }
 function setPreview(on) {
   if (state.debug === on) return;
@@ -371,7 +342,6 @@ function renderPreviewBtn() {
 $("previewClose").onclick = () => setPreview(false);
 $("updateBar").onclick = showAbout;
 
-// ===== 設定の画面（トップの歯車から） =====
 function showPrefs() { state.parent = null; state.back = null; showScreen("prefs"); renderPrefs(); }
 function renderPrefs() {
   const body = $("detailBody"); body.replaceChildren();
@@ -387,13 +357,11 @@ function renderPrefs() {
   };
   const sub = (fn) => () => { state.parent = "prefs"; fn(); };
 
-  // 予想
   const g1 = group("予想");
   row(g1, "予想の条件と指示文", betSummary(betSettings()) + (promptTemplate() ? "・指示文を書き換え中" : ""), null, sub(() => { state.back = null; showSettings(); }));
   const n = pendingResults().length;
   row(g1, "予想の記録と答え合わせ", `記録 ${Object.keys(readRecords()).length}件`, n ? el("span", "val warn", `結果待ち ${n}`) : null, sub(showRecords));
 
-  // 表示
   const g2 = group("表示");
   const seg = el("div", "seg3");
   for (const t of THEMES) {
@@ -403,7 +371,6 @@ function renderPrefs() {
   }
   row(g2, "画面の色", "自動は端末に合わせる", seg);
 
-  // 通知・自動収集
   const g3 = group("通知・自動収集");
   let exact = true; try { exact = Native.exactAlarmAllowed(); } catch (e) {}
   row(g3, "アラームとリマインダー", exact ? "許可済み。アプリを閉じていても、時刻どおりに自動収集・答え合わせをします"
@@ -421,7 +388,6 @@ function renderPrefs() {
     g3.append(r2);
   }
 
-  // 取れないとき
   const g4 = group("取れないとき・動作確認");
   const nErr = allErrors().length;
   row(g4, "エラーの記録", "裏の処理や画面で起きたエラー（新しい順）", nErr ? el("span", "val warn", `${nErr}件`) : el("span", "val", "なし"), sub(showErrors));
@@ -437,20 +403,17 @@ function renderPrefs() {
     toast("収集済みのレースを消しました（予想の記録は残ります）"); renderPrefs();
   }, "danger");
 
-  // アプリ
   const g5 = group("アプリ");
   row(g5, "更新・このアプリについて", `v${current.versionName}`,
     hasUpdate() ? el("span", "val warn", `v${upd.latest.versionName} があります`) : null, sub(showAbout));
 }
 
-// ===== 日付の操作 =====
 $("prevDay").onclick = () => shiftDate(-1);
 $("nextDay").onclick = () => shiftDate(1);
 $("dateInput").onchange = (e) => { const v = e.target.value; if (v) setDate(v.replace(/-/g, "")); };
-$("dateInput").onclick = (e) => { try { e.target.showPicker(); } catch (err) { /* 未対応なら標準の動き */ } };
+$("dateInput").onclick = (e) => { try { e.target.showPicker(); } catch (err) { } };
 $("backBtn").onclick = () => App.back();
 
-// 日付が変わったとき：今日を見ていたなら新しい今日へ移る（それ以外は「今日」などの表示だけ直す）
 let openedOn = todayStr();
 function followToday() {
   const t = todayStr();
@@ -459,14 +422,12 @@ function followToday() {
   openedOn = t;
   if (wasToday && state.screen === "home") setDate(t); else renderDate();
 }
-// 一覧の残り時間・結果画面の経過時間を30秒ごとに更新する
 setInterval(() => {
   followToday();
   if (state.screen === "home" && !state.loading && state.date === todayStr()) renderRaces();
   if (state.screen === "result") updateTimeLine();
 }, 30000);
 
-// 一覧のいちばん上で下へ引っ張ると、開催一覧を読み直す
 (() => {
   let y0 = null, dy = 0;
   const ptr = $("ptr"), txt = $("ptrText");
@@ -484,7 +445,6 @@ setInterval(() => {
     if (y0 == null) return;
     ptr.classList.remove("dragging"); ptr.style.height = "0";
     if (Math.min(dy * 0.5, 72) >= 56) {
-      // 引っ張ったときは発売カレンダーも読み直す
       const all = patStore(); delete all[patMonthOf(state.date)]; store.set(PAT_KEY, all);
       loadRaceList(); toast("開催一覧と即PATの発売を読み直しています");
     }
@@ -492,11 +452,9 @@ setInterval(() => {
   });
 })();
 
-// ===== エラーの記録の画面 =====
-// 画面（JS）の記録と、裏の処理（Kotlin）の記録を合わせて、新しい順に出す
 function allErrors() {
   let kt = [];
-  try { kt = JSON.parse(Native.errorLog() || "[]").map((x) => Object.assign({ src: "裏" }, x)); } catch (e) { /* 読めなければ画面の分だけ */ }
+  try { kt = JSON.parse(Native.errorLog() || "[]").map((x) => Object.assign({ src: "裏" }, x)); } catch (e) { }
   return readErrors().map((x) => Object.assign({ src: "画面" }, x)).concat(kt).sort((a, b) => String(b.at).localeCompare(String(a.at)));
 }
 function showErrors() { showScreen("errors"); renderErrors(); }
@@ -518,7 +476,7 @@ function renderErrors() {
   const clr = el("button", "btn quiet", "消す");
   clr.onclick = () => {
     if (!clr.dataset.armed) { clr.dataset.armed = "1"; clr.textContent = "もう一度押すと消します"; return; }
-    try { localStorage.removeItem(ERR_KEY); } catch (e) { /* 消せなくても動く */ }
+    try { localStorage.removeItem(ERR_KEY); } catch (e) { }
     try { Native.clearErrorLog(); } catch (e) { logError("エラーの記録を消す", e); }
     toast("消しました"); renderErrors();
   };
@@ -526,8 +484,6 @@ function renderErrors() {
   body.append(el("p", "note", "直してもらうときは「コピー」して、そのまま貼り付けて送ってください"));
 }
 
-// ===== 動作確認の画面 =====
-// 裏で動く処理は、ふだんは発走の時刻に合わせてしか動かないので、ここから1分後に動かして確かめる（手順は docs/device-test.md）
 function showDeviceTest() { showScreen("devtest"); renderDeviceTest(); }
 function renderDeviceTest() {
   const body = $("detailBody"); body.replaceChildren();
@@ -549,7 +505,6 @@ function renderDeviceTest() {
   item("2. 締切前のオッズの確認", aiRec ? `約1分後に、${aiRec[1]["競馬場"]} ${aiRec[1]["レース番号"]}R を裏で収集し直し、「締切前のオッズ」か「見送り推奨あり」の通知が出ます（収集に30秒〜1分）` : "AI の回答を記録したレースがないので試せません",
     "1分後に動かす", () => {
       const [k, r] = aiRec;
-      // 締切前の確認は「取り直す時刻まで1分を切っていれば予約しない」ので、1分ちょうどではなく少し余裕を持たせる
       const um = (KS.CONFIG.PRECHECK_MINUTES + 1) * 60000 + 15000;
       const ok = Native.schedulePreCheck(JSON.stringify({ key: k, race_id: r.race_id, date: r["日付"], venue: r["競馬場"], no: r["レース番号"],
         title: `${r["レース名"] || ""}（動作確認）`, time: r["発走"], start: Date.now() + um,
@@ -572,9 +527,6 @@ function renderDeviceTest() {
   item("5. レース映像（小窓）", "映像の画面が開き、すぐ小窓になってこの画面に戻ります", "レース映像を開く", () => openLive(state.venue || ""));
 }
 
-// ===== 記録の自動バックアップ =====
-// 週に1回、記録をすべて「ダウンロード/keiba-backup」に書く（新しい3件だけ残す）。中身は「書き出す」と同じなので「読み込む」で戻せる。
-// 失敗したら1日は試さない
 const BACKUP_KEY = "keiba-backup";
 const BACKUP_EVERY = KS.CONFIG.BACKUP_DAYS * 24 * 3600 * 1000;
 function backupInfo() { return store.get(BACKUP_KEY, {}); }
@@ -603,12 +555,10 @@ App.onAutoBackup = (ok, info) => {
   if (state.screen === "records") renderRecords();
 };
 
-// ===== 締切前のオッズの取り直し（オン・オフ） =====
 const PRECHECK_KEY = "keiba-precheck";
 function preCheckOn() { return store.get(PRECHECK_KEY, true) !== false; }
 function setPreCheck(on) {
   store.set(PRECHECK_KEY, !!on);
-  // 発走前の AI の記録について、予約を入れ直すか消す
   const recs = readRecords();
   for (const [k, r] of Object.entries(recs)) {
     if (!r["AI"] || r["結果"]) continue;
@@ -629,6 +579,5 @@ updateRecBadge();
 if (window.Android) {
   loadRaceList();
   setTimeout(maybeAutoBackup, 3000);
-  // 起動時の更新確認は6時間に1回まで（お知らせ帯に出すだけで、勝手には更新しない）
   if (!upd.at || Date.now() - new Date(upd.at) > 6 * 3600 * 1000) setTimeout(checkUpdate, 1500);
 }

@@ -36,7 +36,6 @@ def py_side():
     ks._extract_combos(rd("odds_b5.html"), allc)
     out["wide"] = [{"組み合わせ": c["組み合わせ"], "オッズ": c["オッズ表示"]} for c in sorted(allc.values(), key=lambda x: x["オッズ"])[:10]]
     out["result"] = ks.parse_result(rd("result_real.html"))
-    # collect_race の後半と同じ流れで本文を作る
     horses = json.loads(json.dumps(out["shutuba"]["horses"], ensure_ascii=False))
     for h in horses:
         d = out["keibago"].get(h["馬番"])

@@ -7,7 +7,6 @@ import android.content.Intent
 import android.os.Build
 import org.json.JSONObject
 
-/** 予約した時刻に起きて、通知を出すか自動収集を始める */
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         val r = runCatching { JSONObject(intent.getStringExtra("reservation") ?: "") }.getOrNull() ?: return
@@ -17,7 +16,6 @@ class AlarmReceiver : BroadcastReceiver() {
         val time = r.optString("time")
 
         if (kind == "precheck") {
-            // 発走5分前のオッズの取り直し。始められなければ何もしない（時刻を過ぎてからでは役に立たないので）
             runCatching {
                 ctx.startForegroundService(Intent(ctx, CollectService::class.java)
                     .putExtra("mode", "precheck").putExtra("reservation", r.toString()))
@@ -26,7 +24,6 @@ class AlarmReceiver : BroadcastReceiver() {
         }
 
         if (kind == "result") {
-            // 結果の自動取得：正確な時刻で起きたときだけ裏で読める。だめなら「タップで答え合わせ」の通知にする
             val fallback = {
                 ResultChecks.remove(ctx, key)
                 Notifier.post(ctx, "$key|result".hashCode(), "答え合わせ：$title",
@@ -49,7 +46,6 @@ class AlarmReceiver : BroadcastReceiver() {
             return
         }
 
-        // 自動収集：正確な時刻で起きたときだけ裏で収集を始められる。だめなら「タップで収集」の通知にする
         val fallback = {
             Notifier.post(ctx, "$key|collect".hashCode(), "$title — 収集の時間です",
                 "$time 発走。タップすると収集します", Notifier.openIntent(ctx, "collect", r))
@@ -58,14 +54,12 @@ class AlarmReceiver : BroadcastReceiver() {
         try {
             ctx.startForegroundService(Intent(ctx, CollectService::class.java).putExtra("reservation", r.toString()))
         } catch (e: Exception) {
-            // Android の制限で裏から始められなかったとき
             ErrorLog.add(ctx, "自動収集を始められなかった：$title", e)
             fallback()
         }
     }
 }
 
-/** 端末の再起動後に予約のアラームを登録し直す */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == "android.intent.action.MY_PACKAGE_REPLACED") {
@@ -76,7 +70,6 @@ class BootReceiver : BroadcastReceiver() {
     }
 }
 
-/** 共有メニューで選ばれたアプリを覚える（次からはそのアプリへ直接送る） */
 class ShareChosenReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         val cn: ComponentName? = if (Build.VERSION.SDK_INT >= 33)
@@ -86,7 +79,6 @@ class ShareChosenReceiver : BroadcastReceiver() {
     }
 }
 
-/** 送り先のアプリ */
 object ShareTarget {
     private const val PREFS = "share"
 
@@ -97,7 +89,6 @@ object ShareTarget {
     fun get(ctx: Context): ComponentName? =
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("component", null)?.let { ComponentName.unflattenFromString(it) }
 
-    /** 送り先のアプリ名（覚えていない・アンインストール済みなら空） */
     fun label(ctx: Context): String {
         val cn = get(ctx) ?: return ""
         return runCatching { ctx.packageManager.getApplicationInfo(cn.packageName, 0).loadLabel(ctx.packageManager).toString() }.getOrDefault("")

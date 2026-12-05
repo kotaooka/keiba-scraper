@@ -1,9 +1,5 @@
-// 画面の土台：表示テーマ・Kotlin とのやり取り・端末に残す設定・日付・収集済みの記録・即PAT の発売カレンダー・開催一覧・収集の進み具合
-// ui.html から順に読み込む（ふつうの <script> なので、上のファイルの const や function はそのまま使える）。
-// 読み込む順番に意味がある（ui-core → ui-result → ui-records → ui-settings）。起動時の処理は ui-settings.js の最後
 "use strict";
 // ===== 表示テーマ（自動・ライト・ダーク）=====
-// 保存キーは QC Workbench の各ツールと同じ名前（DESIGN.md 1.5）。アプリ内だけに保存される
 const THEME_KEY = "qc-workbench-theme";
 const THEMES = ["auto", "light", "dark"];
 const THEME_LABEL = { auto: "自動（端末に合わせる）", light: "ライト", dark: "ダーク" };
@@ -24,12 +20,10 @@ function applyTheme() {
 }
 function setThemePref(t) {
   themePref = t;
-  try { localStorage.setItem(THEME_KEY, t); } catch (e) { /* 保存できなくても切り替えは効く */ }
+  try { localStorage.setItem(THEME_KEY, t); } catch (e) { }
   applyTheme();
 }
 
-// ===== エラーの記録 =====
-// 黙って捨てていたエラーを、端末の中に新しい順で ERR_MAX 件まで残す（設定 →「エラーの記録」で見られる。Kotlin 側の分と合わせて出す）
 const ERR_KEY = "keiba-errors", ERR_MAX = 100;
 function logError(where, e) {
   try {
@@ -38,17 +32,13 @@ function logError(where, e) {
     list.unshift({ at: `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}`,
       where: String(where), msg: String((e && (e.stack || e.message)) || e).slice(0, 400) });
     localStorage.setItem(ERR_KEY, JSON.stringify(list.slice(0, ERR_MAX)));
-  } catch (x) { /* 記録そのものに失敗したときは何もしない */ }
+  } catch (x) { }
 }
 function readErrors() { try { return JSON.parse(localStorage.getItem(ERR_KEY) || "[]"); } catch (e) { return []; } }
 window.addEventListener("error", (ev) => logError("画面（捕まえていないエラー）", ev.error || ev.message));
 window.addEventListener("unhandledrejection", (ev) => logError("画面（捕まえていない Promise）", ev.reason));
 
-// ===== Kotlin とのやり取り =====
-// JS → Kotlin：window.Android（MainActivity の Bridge）
-// Kotlin → JS：App.onRaceList / onStep / onLog / onResult / back / setTheme
 const Native = window.Android || {
-  // ブラウザで開いたとき用のダミー（画面の確認用）
   loadRaceList() {}, collect() {}, cancel() {}, copy() {}, share() {}, setDebug() {},
   setBarsDark() {}, checkUpdate() {}, installUpdate() {}, openUrl() {}, openLive() {},
   appInfo() { return JSON.stringify({ versionCode: 1005, versionName: "0.4.5", commit: "abc1234", builtAt: "2026-10-26 12:30" }); },
@@ -63,7 +53,6 @@ const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const WEEK = ["日", "月", "火", "水", "木", "金", "土"];
 
-// 収集の段階（Scraper.kt の step キーと同じ）
 const STEPS = [
   ["today", "当日の結果", "netkeiba・前のレース"],
   ["shutuba", "出馬表", "netkeiba"],
@@ -77,13 +66,12 @@ const STEPS = [
 const state = {
   date: todayStr(), venues: null, venue: null, loading: false,
   screen: "home", job: null, debug: false,
-  scrolled: false,      // 次のレースまで自動でスクロールしたか（読み込み・競馬場の切替ごとに1回だけ）
-  result: null,         // 表示中の結果 {venue, race, res}
-  sort: "no",           // 各馬の並び（no：馬番順、ninki：人気順）
-  open: new Set(),      // 詳細を開いている馬番
+  scrolled: false,
+  result: null,
+  sort: "no",
+  open: new Set(),
 };
 
-// ===== 端末に残す設定（すべて try で包む。保存できなくても動く） =====
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { logError(`保存（${k}）`, e); } },
@@ -91,9 +79,6 @@ const store = {
 const FAV_KEY = "keiba-fav-venues", LAST_VENUE_KEY = "keiba-last-venue";
 state.venue = store.get(LAST_VENUE_KEY, null);
 
-// ===== 日付 =====
-// 発走時刻は日本時間なので、端末を海外の時間帯にしていても日本時間で数える。
-// jstNow() は「端末の時刻表示が日本時間になるようにずらした Date」（getHours などで日本時間が読める）
 function jstShift() { return (540 + new Date().getTimezoneOffset()) * 60000; }
 function jstNow() { return new Date(Date.now() + jstShift()); }
 function jstOf(ms) { return new Date(ms + jstShift()); }
@@ -113,29 +98,24 @@ function renderDate() {
   $("dateInput").value = `${state.date.slice(0, 4)}-${state.date.slice(4, 6)}-${state.date.slice(6)}`;
 }
 
-// ===== 収集済みの記録（この端末だけに保存。同じレースを何度も取りに行かないため） =====
 const CACHE_KEY = "keiba-results";
 function readCache() { try { return JSON.parse(localStorage.getItem(CACHE_KEY) || "{}") || {}; } catch (e) { return {}; } }
 function writeCache(c) {
-  // 新しい順に 40 件まで残す
   const keys = Object.keys(c).sort((a, b) => (c[b].at || "").localeCompare(c[a].at || "")).slice(0, 40);
   const out = {}; for (const k of keys) out[k] = c[k];
   try { localStorage.setItem(CACHE_KEY, JSON.stringify(out)); } catch (e) { logError("収集済みの記録の保存", e); }
 }
 const cacheKey = (date, venue, no) => `${date}|${venue}|${no}`;
 
-// ===== 即PAT・A-PAT の発売カレンダー =====
-// keiba.go.jp の月ごとのカレンダーを、開催一覧を読むときに一緒に読む（6時間以内に読んだ月は読み直さない）
 const PAT_KEY = "keiba-pat-calendar";
 const PAT_KIND = { apat: "即PAT・A-PAT", pat: "即PATのみ" };
 const patMonthOf = (date) => date.slice(0, 6);
 function patStore() { return store.get(PAT_KEY, {}); }
 function needPat(month) { const c = patStore()[month]; return !c || Date.now() - c.at > 6 * 3600 * 1000; }
-state.patFailed = {};  // 読めなかった月
+state.patFailed = {};
 function onPatCalendar(month, data) {
   if (data && data.days) {
     const all = patStore(); all[month] = { at: Date.now(), days: data.days };
-    // 新しい3か月分だけ残す
     const keep = Object.keys(all).sort().slice(-3); const out = {}; for (const k of keep) out[k] = all[k];
     store.set(PAT_KEY, out); delete state.patFailed[month];
   } else state.patFailed[month] = true;
@@ -143,7 +123,6 @@ function onPatCalendar(month, data) {
   if (state.screen === "home" && !state.loading) renderRaces();
   if (state.screen === "result" && state.result) renderResult();
 }
-// その日・その競馬場の発売状況。status：sold（発売あり）/ none（発売なし）/ unknown（カレンダー未取得）
 function patInfo(date, venue) {
   const cal = patStore()[patMonthOf(date)];
   if (!cal) return { status: state.patFailed[patMonthOf(date)] ? "failed" : "unknown" };
@@ -152,7 +131,6 @@ function patInfo(date, venue) {
   if (!v) return { status: "none" };
   return { status: "sold", kind: day.kind, time: day.time, v };
 }
-// そのレースが即PAT で買えるか（true / false / null＝分からない）
 function patRace(info, no) {
   if (info.status === "none") return false;
   if (info.status !== "sold") return null;
@@ -160,12 +138,8 @@ function patRace(info, no) {
   if (info.v.from == null) return null;
   return no >= info.v.from && no <= info.v.to;
 }
-// 即PAT・A-PAT で地方競馬を買う入口（地方競馬ネット投票）。レースを指定して開く方法は公開されていないので、入口を開くだけ。
-// 即PAT・A-PAT はスマホ版のログイン画面をブラウザで開く
 const PAT_URL = "https://n.ipat.jra.go.jp/sp/index.cgi";
 function openPat() { Native.openUrl(PAT_URL); }
-// レース映像は地方競馬ライブの映像専用版（simple.keiba-lv-st.jp/?track=…）をアプリ内で開く。
-// 競馬場名は映像専用版の映像プレイヤー（hls_movie_player.js の trackDict）と同じ
 const LIVE_TRACK = { "帯広": "obihiro", "帯広(ば)": "obihiro", "ばんえい": "obihiro", "門別": "monbetsu", "盛岡": "morioka", "水沢": "mizusawa",
   "浦和": "urawa", "船橋": "funabashi", "大井": "ooi", "川崎": "kawasaki", "金沢": "kanazawa", "笠松": "kasamatsu",
   "名古屋": "nagoya", "園田": "sonoda", "姫路": "himeji", "高知": "kouchi", "佐賀": "saga" };
@@ -174,7 +148,6 @@ function openLive(venue) { Native.openLive ? Native.openLive(liveTrack(venue)) :
 const ICON_PLAY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="2.5" y="4.5" width="19" height="15" rx="2.5"/><path d="M10 9v6l5-3z" fill="currentColor"/></svg>';
 const ICON_BELL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg>';
 const ICON_PAT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M8 12h8M13 9l3 3-3 3"/></svg>';
-/** 「レース映像」の大きなボタン（小窓で開く） */
 function liveButton(venue, cls) {
   const b = el("button", `btn secondary live-btn ${cls || ""}`.trim());
   b.innerHTML = ICON_PLAY;
@@ -183,7 +156,6 @@ function liveButton(venue, cls) {
   b.onclick = () => openLive(venue);
   return b;
 }
-/** 「レース映像」「即PATを開く」の2つのボタン（発売の有無が分からなくても出す） */
 function extLinks(venue) {
   const row = el("div", "btn-row ext-row");
   const pat = el("button", "btn secondary"); pat.innerHTML = ICON_PAT; pat.append(document.createTextNode("即PAT"));
@@ -194,7 +166,6 @@ function extLinks(venue) {
 }
 const patRangeText = (v) => (v.all ? "全R" : v.from != null ? `${v.from}〜${v.to}R` : v.text);
 
-// ===== 開催一覧 =====
 function loadRaceList() {
   state.loading = true; state.venues = null; state.scrolled = false; state.listStale = false; state.listDate = state.date;
   renderVenues(); renderRaces();
@@ -202,7 +173,6 @@ function loadRaceList() {
   Native.loadRaceList(state.date, needPat(month) ? month : "");
 }
 
-// お気に入りの競馬場を先頭に（お気に入りに入れた順）
 function orderedVenues() {
   const fav = store.get(FAV_KEY, []);
   const rank = (n) => { const i = fav.indexOf(n); return i < 0 ? 1e3 : i; };
@@ -240,9 +210,6 @@ function renderVenues() {
   }
 }
 
-// 発走までの分（レース日と "HH:MM" から。発走時刻が無ければ null）
-// このレースより前で、発走して2分以上たったいちばん新しいレースの番号（当日の傾向に使う結果をここから前へ読む）。
-// 1つもなければ 0、分からなければ -1。次の次のレースを収集するときも、まだ発走していない間のレースは飛ばす
 function lastStartedOf(venue, no) {
   if (state.date < todayStr()) return no - 1;
   if (state.date > todayStr()) return 0;
@@ -267,10 +234,8 @@ function fmtUntil(min) {
   const m = Math.ceil(min);
   return m < 60 ? `あと${m}分` : `あと${Math.floor(m / 60)}時間${m % 60 ? `${m % 60}分` : ""}`;
 }
-// "YYYY-MM-DD HH:MM" を何分前か
 function agoMin(at) { const d = new Date((at || "").replace(" ", "T")); return isNaN(d) ? null : (jstNow() - d) / 60000; }
 
-// 長押しの判定（0.5秒）。長押しのあとの click は捨てる
 function onPress(node, onTap, onLong) {
   let timer = null, long = false, sx = 0, sy = 0;
   const clear = () => { clearTimeout(timer); timer = null; };
@@ -317,7 +282,6 @@ function renderRaces() {
     const b = el("button", "day-pnl");
     b.append(el("span", null, state.date === todayStr() ? "今日" : "この日"), el("span", null, `記録 ${pnl.n}件・結果 ${pnl.settled}件`));
     const sign = (x) => `${x >= 0 ? "+" : ""}${yen(x)}`;
-    // 自分の馬券を入れた日は、自分の収支を先に出す（AI の買い目どおりの場合はその後ろに小さく）
     if (pnl.oSettled) b.append(el("b", pnl.od >= 0 ? "up" : "down", `自分 ${sign(pnl.od)}`));
     if (pnl.oSettled && (pnl.evSettled || pnl.hSettled)) {
       const ai = el("span", "ai-pnl");
@@ -342,11 +306,9 @@ function renderRaces() {
   } else if (pi.status === "failed") {
     area.append(el("p", "pat-line none", "即PAT・A-PAT の発売カレンダーを読めませんでした（引っ張って読み直せます）"));
   }
-  // 発売カレンダーを読めていなくても、投票とレース映像の入口はいつも出す
   area.append(extLinks(v.name));
 
   const list = el("div", "races");
-  // 発走済みのレース（今日だけ）は畳んで、次のレースをすぐ見えるようにする
   const startedOf = (r) => isToday && minutesOf(r.time) != null && minutesOf(r.time) <= nowMin;
   const nPast = v.races.filter(startedOf).length;
   const fold = nPast >= 2 && !state.showPast;
@@ -370,7 +332,6 @@ function renderRaces() {
     s.append(el("span", "num", r.time || "--:--"));
     if (r.heads) s.append(el("span", null, `${r.heads}頭`));
     mid.append(s);
-    // 発走までの時間は別の行に（行の折り返しでカードの高さがばらつかないように）
     const um = isToday ? untilMin(state.date, r.time) : null;
     if (um != null && um > 0) mid.append(el("div", "until" + (um <= 30 ? " soon" : ""), fmtUntil(um)));
     const badges = el("div", "badges");
@@ -378,7 +339,6 @@ function renderRaces() {
     if (i === nextIdx) badges.append(el("span", "badge next", "次"));
     else if (started) badges.append(el("span", "badge ended", "発走済み"));
     if (c) badges.append(el("span", "badge done", `✓ 収集済み ${c.at.slice(11, 16)}`));
-    // 即PAT は一覧の上に範囲を出しているので、レースには対象外のときだけ出す
     const onPat = patRace(pi, r.no);
     if (onPat === false && pi.status === "sold") badges.append(el("span", "badge nopat", "即PAT対象外"));
     const rv = reservations[cacheKey(state.date, v.name, r.no)];
@@ -391,14 +351,12 @@ function renderRaces() {
   area.append(list);
   if (nextIdx > 2 && !fold && !state.scrolled) requestAnimationFrame(() => {
     state.scrolled = true;
-    // 次のレースの1つ前が上の帯のすぐ下に来るようにする
     const target = list.children[nextIdx - 1];
     const header = document.querySelector("#home .appbar");
     window.scrollTo({ top: target.getBoundingClientRect().top + window.scrollY - header.offsetHeight - 8 });
   });
 }
 
-// ===== 収集 =====
 function raceHead(venue, race) {
   const frag = document.createDocumentFragment();
   const h = el("h2", "race-title");
@@ -424,7 +382,6 @@ function showScreen(name) {
 }
 
 function startCollect(venue, race) {
-  // 一覧の読み込み中に収集を始めると、Kotlin 側で一覧の読み込みが止まる。一覧に戻ったときに読み直す
   if (state.loading) state.listStale = true;
   state.job = { venue, race, steps: {}, log: [] };
   showScreen("collect");

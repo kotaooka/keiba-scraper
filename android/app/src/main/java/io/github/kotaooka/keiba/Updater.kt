@@ -13,11 +13,6 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-/**
- * 更新の確認とインストール。
- * リリース android-latest に置いた version.json を読み、手元の versionCode と比べる。
- * 更新版の APK は DownloadManager で落とし、端末のインストール画面を開く。
- */
 class Updater(private val context: Context) {
 
     companion object {
@@ -27,16 +22,13 @@ class Updater(private val context: Context) {
         const val RELEASE_PAGE = "https://github.com/kotaooka/keiba-scraper/releases/tag/android-latest"
     }
 
-    /** このアプリの版情報（UI に渡す JSON） */
     fun currentInfo(): JSONObject = JSONObject()
         .put("versionCode", BuildConfig.VERSION_CODE)
         .put("versionName", BuildConfig.VERSION_NAME)
         .put("commit", BuildConfig.COMMIT)
         .put("builtAt", BuildConfig.BUILT_AT)
 
-    /** 最新版の version.json を読む。読めなければ例外 */
     suspend fun fetchLatest(): JSONObject = withContext(Dispatchers.IO) {
-        // GitHub の配布ファイルはキャッシュされることがあるので、毎回違う URL にする
         val conn = URL(VERSION_URL + "?t=" + System.currentTimeMillis()).openConnection() as HttpURLConnection
         conn.connectTimeout = 10_000
         conn.readTimeout = 10_000
@@ -49,22 +41,15 @@ class Updater(private val context: Context) {
         }
     }
 
-    /** 提供元不明のアプリのインストールが、このアプリに許可されているか */
     fun canInstall(): Boolean = context.packageManager.canRequestPackageInstalls()
 
-    /** 「この提供元のアプリを許可」の設定画面を開く */
     fun openInstallPermissionSettings() {
         context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
-    /**
-     * 更新版の APK を落としてインストール画面を開く。進み具合は progress(0〜100) で返す。
-     * 失敗したら例外。
-     */
     suspend fun downloadAndInstall(versionName: String, progress: (Int) -> Unit) {
         val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-        // 前に落とした APK は消す（アプリ専用の場所なので他のファイルには触れない）
         context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)?.listFiles()
             ?.filter { it.name.endsWith(".apk") }?.forEach { it.delete() }
 
@@ -97,7 +82,7 @@ class Updater(private val context: Context) {
                             val reason = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
                             throw IllegalStateException("ダウンロードに失敗しました（理由コード $reason）")
                         }
-                        else -> Unit  // 待機中・ダウンロード中はそのまま待つ
+                        else -> Unit
                     }
                 }
             }

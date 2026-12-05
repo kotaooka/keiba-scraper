@@ -1,5 +1,3 @@
-// アプリの画面（android/app/src/main/assets/ui.html）を Chromium で開き、主な操作を通して確かめる。
-// 画面のエラー・幅360px での横はみ出し・主な要素の有無を見る。失敗があれば終了コード 1
 const fs = require("fs");
 const path = require("path");
 const { chromium } = require("playwright");
@@ -11,7 +9,6 @@ const g = {};
 new Function("globalThis", "window", fs.readFileSync(path.join(ASSETS, "scraper.js"), "utf8"))(g, g);
 const doc = (n) => new JSDOM(fs.readFileSync(path.join(FX, n), "utf8")).window.document;
 
-// 10頭のレースを作る（出馬表の書式は fixtures のものを使い回す）
 const sh = g.KS.parseShutuba(doc("shutuba.html"));
 const kg0 = g.KS.parseKeibago(doc("keibago.html"));
 const odds = ["9.7", "22.9", "4.2", "9.4", "70.3", "1.9", "16.7", "12.0", "12.1", "179.8"];
@@ -49,7 +46,6 @@ const check = (scheme, name, ok, detail) => { if (!ok) failures.push(`[${scheme}
     await page.goto("file://" + path.join(ASSETS, "ui.html"));
     const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 
-    // 一覧
     const home = await page.evaluate(({ cal, races }) => {
       Native.loadRaceList = () => {};
       state.date = "20261025"; renderDate();
@@ -63,7 +59,6 @@ const check = (scheme, name, ok, detail) => { if (!ok) failures.push(`[${scheme}
     check(scheme, "発走済みのレースを畳む", home.fold);
     check(scheme, "一覧が横にはみ出さない", (await overflow()) <= 0);
 
-    // 収集 → 結果画面 → AI へ送る → AI の回答をコピーして戻る
     const res = await page.evaluate(({ r1, ai }) => {
       let clip = "", stamp = 1;
       Native.readClipboard = () => clip; Native.clipStamp = () => stamp;
@@ -75,7 +70,7 @@ const check = (scheme, name, ok, detail) => { if (!ok) failures.push(`[${scheme}
       const dataRec = readRecords()["20261025|盛岡|7"];
       const dataOnly = !!dataRec && !dataRec["AI"] && isDataOnly(dataRec);
       const before = { nav: [...document.querySelectorAll(".sec-nav button")].map((b) => b.textContent), bar: document.querySelectorAll(".send-bar button").length };
-      document.querySelectorAll(".send-bar button")[1].click();  // コピー
+      document.querySelectorAll(".send-bar button")[1].click();
       clip = ai; stamp = 50; App.onFocus();
       const offer = !!document.getElementById("clipOffer");
       if (offer) document.querySelector("#clipOffer .btn.primary").click();
@@ -93,7 +88,6 @@ const check = (scheme, name, ok, detail) => { if (!ok) failures.push(`[${scheme}
           const a1 = KS.harville(probs), b1 = KS.harvilleDiscounted(probs, 1, 1), b2 = KS.harvilleDiscounted(probs, 0.81, 0.65);
           const same = Object.keys(a1.trio).every((k) => Math.abs(a1.trio[k] - b1.trio[k]) < 1e-12);
           const sum3 = Object.values(b2.top3).reduce((t, x) => t + x, 0);
-          // 発走前の収集なら残す（テストのレースは過去の日付なので、翌年の同じレースとして記録してみる）
           ensureDataRecord("20271025", "盛岡", 7, Object.assign({}, state.result.res), "");
           const dr = readRecords()["20271025|盛岡|7"];
           const past = readRecords()["20261025|盛岡|7"];
@@ -118,7 +112,6 @@ const check = (scheme, name, ok, detail) => { if (!ok) failures.push(`[${scheme}
     check(scheme, "AI なしの目安を記録に残す・金額は100円単位で予算以内", res.mkt.stored && res.mkt.picksOk, JSON.stringify(res.mkt));
     check(scheme, "結果画面が横にはみ出さない", (await overflow()) <= 0);
 
-    // 説明の「?」・買った馬券
     const own = await page.evaluate(() => {
       const help = document.querySelector("#sec-ai .help-btn"); help.click();
       const helpOpen = !document.querySelector("#sec-ai .help-box").classList.contains("hidden");
@@ -135,7 +128,6 @@ const check = (scheme, name, ok, detail) => { if (!ok) failures.push(`[${scheme}
     check(scheme, "即PAT 入力用の一覧は出さない", own.noPat);
     check(scheme, "買った馬券を1点ずつ入れる画面", own.sheet === "買った馬券を入れる");
 
-    // 通知の「AI へ送る」・自動バックアップ
     const misc = await page.evaluate(() => {
       let shared = null; Native.share = (t, choose) => { shared = { len: t.length, choose }; };
       App.openFromNotification({ type: "send", r: { key: "20261025|盛岡|7", date: "20261025", venue: "盛岡", no: 7, title: "C2", time: "14:40" } });
@@ -150,13 +142,10 @@ const check = (scheme, name, ok, detail) => { if (!ok) failures.push(`[${scheme}
     check(scheme, "自動バックアップ（週1回）", !!misc.backup && misc.backup.n > 0 && /^keiba-backup-\d{8}-\d{4}\.json$/.test(misc.backup.name), JSON.stringify(misc.backup));
     check(scheme, "記録の画面に自動バックアップの状態", /最終/.test(misc.line), misc.line);
 
-    // 記録の画面（収支の推移・CLV）
     const rec = await page.evaluate((records) => {
       const o = readRecords(); records.forEach((r, i) => { o[`${r["日付"]}|${r["競馬場"]}|${r["レース番号"]}|${i}`] = r; }); writeRecords(o);
-      // AI の回答がなく、AI なしの目安だけ買い目を出したレース
       const mk = JSON.parse(JSON.stringify(records.find((r) => r["市場買い目"] && r["市場買い目"].length)));
       mk["AI"] = null; delete mk["購入"]; mk["日付"] = "20261031"; mk["レース番号"] = 12; mk.race_id = "202644103112"; o["20261031|大井|12"] = mk; writeRecords(o);
-      // 収集しただけのレース（AI の回答・買い目なし）
       const dt = JSON.parse(JSON.stringify(mk)); delete dt["市場買い目"]; dt["日付"] = "20261030"; dt.race_id = "202644103012"; o["20261030|大井|12"] = dt; writeRecords(o);
       showRecords();
       return { h: [...document.querySelectorAll(".card h3")].map((x) => x.textContent), items: document.querySelectorAll(".rec-list .rec-item").length, mkOnly: [...document.querySelectorAll(".rec-list .rec-item")].some((x) => x.textContent.includes("10/31 大井 12R") && x.textContent.includes("目安 ")),
@@ -175,7 +164,6 @@ const check = (scheme, name, ok, detail) => { if (!ok) failures.push(`[${scheme}
     check(scheme, "精度のカードと書き出しのボタン", rec.brier && rec.ex === 3, String(rec.ex));
     check(scheme, "記録の画面が横にはみ出さない", (await overflow()) <= 0);
 
-    // 設定・予想の条件
     const st = await page.evaluate(() => {
       showPrefs(); const prefs = document.querySelectorAll(".pref-row").length;
       const pre = [...document.querySelectorAll(".pref-row")].some((x) => x.textContent.includes("締切5分前"));
@@ -187,7 +175,6 @@ const check = (scheme, name, ok, detail) => { if (!ok) failures.push(`[${scheme}
     check(scheme, "締切5分前の確認のオン・オフ", st.pre);
     check(scheme, "設定の画面が横にはみ出さない", (await overflow()) <= 0);
 
-    // エラーの記録・動作確認の画面
     const tools = await page.evaluate(() => {
       logError("テスト", new Error("わざと起こしたエラー"));
       showErrors();

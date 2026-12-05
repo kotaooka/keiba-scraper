@@ -19,9 +19,7 @@ def block():
     mode = json.dumps(ks.MODE_TEXT, ensure_ascii=False, indent=2).replace("\n", "\n  ")
     return "\n".join([
         BEGIN,
-        "  // AI への指示文（{GOAL} などは買い方ごとの文、{BUDGET} などは予想の条件に置き換える）",
         f"  const PROMPT_TEXT = {json.dumps(ks.PROMPT_TEXT, ensure_ascii=False)};",
-        "  // 買い方ごとの指示文の部品",
         f"  const MODE_TEXT = {mode};",
         END,
     ])

@@ -4,17 +4,11 @@ import android.content.ContentValues
 import android.content.Context
 import android.provider.MediaStore
 
-/**
- * 記録の自動バックアップ。端末の「ダウンロード/keiba-backup」に JSON を書き、新しい KEEP 件だけ残す。
- * 中身は記録の画面の「書き出す」と同じなので、「読み込む」でそのまま戻せる。
- * Android 10 以降は、自分で作ったファイルなら権限なしで書け、消せる（入れ直す前に作ったファイルは消せないので残る）。
- */
 object Backup {
     private const val DIR = "Download/keiba-backup/"
     private const val PREFIX = "keiba-backup-"
     const val KEEP = Config.BACKUP_KEEP
 
-    /** 書いたファイルの場所（画面に出す文字）を返す。失敗したら例外 */
     fun write(ctx: Context, json: String, name: String): String {
         val cr = ctx.contentResolver
         val values = ContentValues().apply {
@@ -35,7 +29,6 @@ object Backup {
         return "ダウンロード/keiba-backup/$name"
     }
 
-    /** 自分で作ったバックアップのうち、新しい KEEP 件より古いものを消す */
     private fun prune(ctx: Context) {
         val cr = ctx.contentResolver
         val ids = mutableListOf<Long>()

@@ -5,7 +5,6 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
-/** 時刻はすべて日本時間で扱う（発走時刻は日本時間。端末を海外の時間帯にしていてもずれないように） */
 object Jst {
     val ZONE: TimeZone = TimeZone.getTimeZone("Asia/Tokyo")
 

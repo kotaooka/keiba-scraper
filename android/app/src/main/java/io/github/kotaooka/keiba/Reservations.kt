@@ -14,16 +14,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-/**
- * 通知・自動収集の予約。
- * 1件は {key, date, venue, no, title, time, start(ミリ秒), notify:["weight","m20","m5"], auto(分前, 0=しない)}。
- * key は ui.html の cacheKey（日付|競馬場|レース番号）と同じ。
- */
 object Reservations {
     private const val PREFS = "reservations"
     private const val KEY_LIST = "list"
 
-    /** 通知の種類と、発走の何分前か（ui.html の NOTIFY_KINDS と同じ） */
     val NOTIFY_BEFORE = mapOf("weight" to 110, "m20" to 20, "m5" to 5)
     private val NOTIFY_TITLE = mapOf("weight" to "馬体重の発表ごろです", "m20" to "発走20分前です", "m5" to "発走5分前です")
 
@@ -40,7 +34,6 @@ object Reservations {
 
     fun get(ctx: Context, key: String): JSONObject? = list(ctx).firstOrNull { it.optString("key") == key }
 
-    /** 予約を保存してアラームを登録し直す。発走から1時間以上たった予約は消す */
     @Synchronized
     fun set(ctx: Context, r: JSONObject) {
         val key = r.getString("key")
@@ -56,7 +49,6 @@ object Reservations {
         save(ctx, prunedList(ctx).filter { it.optString("key") != key })
     }
 
-    /** 端末の再起動でアラームは消えるので、起動時に全部登録し直す */
     @Synchronized
     fun rescheduleAll(ctx: Context) {
         val items = prunedList(ctx)
@@ -69,7 +61,6 @@ object Reservations {
         return list(ctx).filter { it.optLong("start") > limit }
     }
 
-    /** 正確な時刻のアラームが使えるか（Android 12 以降は「アラームとリマインダー」の許可が要る） */
     fun exactAllowed(ctx: Context): Boolean {
         val am = ctx.getSystemService(AlarmManager::class.java)
         return Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
@@ -83,13 +74,11 @@ object Reservations {
             val kind = notify.getString(i)
             val before = NOTIFY_BEFORE[kind] ?: continue
             val at = start - before * 60_000L
-            // 「発走5分前」が発走後に届かないよう、許可があれば正確な時刻で起こす
             if (at > now) setAlarm(ctx, r, kind, at, exact = exactAllowed(ctx))
         }
         val auto = r.optInt("auto", 0)
         if (auto > 0) {
             val at = start - auto * 60_000L
-            // 自動収集は、正確な時刻で起きたときだけ裏で収集を始められる（Android の制限）
             if (at > now) setAlarm(ctx, r, "collect", at, exact = exactAllowed(ctx))
         }
     }
@@ -110,7 +99,7 @@ object Reservations {
         val am = ctx.getSystemService(AlarmManager::class.java)
         val pi = alarmIntent(ctx, r.getString("key"), kind, r, exact)
         if (exact) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
-        else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)  // 数分ずれることがある
+        else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
     }
 
     private fun cancelAlarms(ctx: Context, key: String) {
@@ -126,7 +115,6 @@ object Reservations {
     fun notifyTitle(kind: String): String = NOTIFY_TITLE[kind] ?: ""
 }
 
-/** 通知を出す */
 object Notifier {
     const val CHANNEL = "race"
     const val CHANNEL_RUN = "collecting"
@@ -141,7 +129,6 @@ object Notifier {
         Build.VERSION.SDK_INT < 33 ||
             ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
-    /** タップするとアプリを開く PendingIntent。type は open / collect / race（ui.html の openFromNotification） */
     fun openIntent(ctx: Context, type: String, r: JSONObject): PendingIntent {
         val intent = Intent(ctx, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -152,7 +139,6 @@ object Notifier {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 
-    /** actions は通知の下に並べるボタン（文字と、押したときの PendingIntent） */
     fun post(ctx: Context, id: Int, title: String, text: String, tap: PendingIntent,
              actions: List<Pair<String, PendingIntent>> = emptyList()) {
         if (!allowed(ctx)) return
@@ -171,20 +157,17 @@ object Notifier {
         ctx.getSystemService(NotificationManager::class.java).notify(id, b.build())
     }
 
-    /** 即PAT（地方競馬ネット投票のスマホ版）をブラウザで開く PendingIntent */
     fun patIntent(ctx: Context): PendingIntent = PendingIntent.getActivity(ctx, "pat".hashCode(),
         Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://n.ipat.jra.go.jp/sp/index.cgi")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 }
 
-/** 一時ファイルに書いてから置き換える（書き込みの途中で落ちても前の中身が残る） */
 fun writeAtomic(f: File, text: String) {
     val tmp = File(f.parentFile, f.name + ".tmp")
     tmp.writeText(text)
     if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
 }
 
-/** 自動収集の結果の置き場所。アプリを開いたときに ui.html の収集済みの記録へ取り込む */
 object BackgroundResults {
     private fun file(ctx: Context) = File(ctx.filesDir, "background_results.json")
 
@@ -206,21 +189,15 @@ object BackgroundResults {
     }
 }
 
-/** 画面からの収集と自動収集が同時に走らないようにする（サイトへのアクセスを重ねないため） */
 object CollectLock {
     val mutex = Mutex()
 }
 
-/**
- * 結果の自動取得の予約。AI の回答を記録したレースについて、発走の15分後に結果ページを1回読み、
- * 的中・不的中を通知する。未確定なら15分おきに読み直す（最初の1回を含めて最大3回読む）。
- * 1件は {key, race_id, date, venue, no, title, time, start(ミリ秒), bets:[{券種,組み合わせ,金額}], tries}
- */
 object ResultChecks {
     private const val PREFS = "result_checks"
     private const val KEY_LIST = "list"
-    const val FIRST_DELAY = Config.RESULT_DELAY_MINUTES * 60_000L   // 発走から最初に読むまで
-    const val RETRY_DELAY = Config.RESULT_DELAY_MINUTES * 60_000L   // 未確定のとき次に読むまで
+    const val FIRST_DELAY = Config.RESULT_DELAY_MINUTES * 60_000L
+    const val RETRY_DELAY = Config.RESULT_DELAY_MINUTES * 60_000L
     const val MAX_TRIES = 3
 
     fun list(ctx: Context): List<JSONObject> {
@@ -233,7 +210,6 @@ object ResultChecks {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_LIST, JSONArray(items).toString()).apply()
     }
 
-    /** 予約する（同じ key は置き換え）。発走から1日たったもの（古いレースの記録）は予約しない */
     @Synchronized
     fun set(ctx: Context, r: JSONObject) {
         val key = r.getString("key")
@@ -245,7 +221,6 @@ object ResultChecks {
         schedule(ctx, r, at)
     }
 
-    /** まだ予約が残っているか */
     @Synchronized
     fun has(ctx: Context, key: String): Boolean = pruned(ctx).any { it.optString("key") == key }
 
@@ -256,10 +231,6 @@ object ResultChecks {
         save(ctx, pruned(ctx).filter { it.optString("key") != key })
     }
 
-    /**
-     * もう一度読む予約をする。countTry=false は、画面からの収集と重なって読めなかったとき（回数に数えない）。
-     * 回数を超えたら予約を消して false
-     */
     @Synchronized
     fun retry(ctx: Context, key: String, countTry: Boolean = true): Boolean {
         val items = pruned(ctx)
@@ -273,7 +244,6 @@ object ResultChecks {
         return true
     }
 
-    /** 端末の再起動後などに登録し直す。予定の時刻は変えない（過ぎていたら1分後） */
     @Synchronized
     fun rescheduleAll(ctx: Context) {
         val items = pruned(ctx)
@@ -307,11 +277,6 @@ object ResultChecks {
     }
 }
 
-/**
- * 発走5分前のオッズの取り直しの予約。AI の回答を記録したレースについて、発走の BEFORE 前に裏で収集し直し、
- * 記録した買い目を今のオッズで点検して通知する（期待値が下限を割った買い目を知らせる）。
- * 1件は {key, race_id, date, venue, no, title, time, start(ミリ秒), bets, hit_bets, pred, ev_min, hit_ev_min}
- */
 object PreChecks {
     private const val PREFS = "pre_checks"
     private const val KEY_LIST = "list"
@@ -327,7 +292,6 @@ object PreChecks {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_LIST, JSONArray(items).toString()).apply()
     }
 
-    /** 予約する（同じ key は置き換え）。取り直す時刻まで1分を切っていれば予約しない */
     @Synchronized
     fun set(ctx: Context, r: JSONObject): Boolean {
         val key = r.getString("key")
@@ -369,7 +333,6 @@ object PreChecks {
         ctx.getSystemService(AlarmManager::class.java).cancel(intent(ctx, key, null))
     }
 
-    // 時刻どおりでないと意味がないので、正確なアラームを使えるときだけ予約する
     private fun schedule(ctx: Context, r: JSONObject, at: Long) {
         if (!Reservations.exactAllowed(ctx)) return
         ctx.getSystemService(AlarmManager::class.java)
@@ -377,7 +340,6 @@ object PreChecks {
     }
 }
 
-/** 自動で取った結果の置き場所。アプリを開いたときに ui.html の予想の記録へ入れる */
 object RaceResults {
     private fun file(ctx: Context) = File(ctx.filesDir, "race_results.json")
 

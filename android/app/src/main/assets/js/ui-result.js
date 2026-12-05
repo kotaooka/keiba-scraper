@@ -1,7 +1,3 @@
-// 結果画面：出走馬・走破タイム・送るテキスト・見出しのナビ・Kotlin から呼ばれる App・AI の回答の読み込み・版情報と更新
-// ui.html から順に読み込む（ふつうの <script> なので、上のファイルの const や function はそのまま使える）。
-// 読み込む順番に意味がある（ui-core → ui-result → ui-records → ui-settings）。起動時の処理は ui-settings.js の最後
-// ===== 結果 =====
 const ICON_SEND = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7"/><path d="M12 3v12"/><path d="m7 8 5-5 5 5"/></svg>';
 const ICON_COPY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>';
 
@@ -25,7 +21,6 @@ function renderResult() {
   const infoBox = infoSection(venue, race, res);
   const hc = horsesCard(info);
   const speedCard = speedCardOf(info);
-  // 画面の並び：AI の回答を記録したあとは、判断に使う「AI の予想」「買った馬券」を上に出す
   const recNow0 = readRecords()[cacheKey(state.date, venue, race.no)];
   const hasAi = !!(recNow0 && recNow0["AI"]);
   const ai = aiCard(venue, race); ai.id = "sec-ai";
@@ -38,7 +33,6 @@ function renderResult() {
   pc.append(el("pre", null, sendText));
   const textNote = el("p", "note", `ワイド上位 ${info.wide}組・三連複上位 ${info.sanren}組も送ります。収集 ${res.at}` + (fresh ? "（テキストはコピー済み）" : ""));
   const order = hasAi ? [resBox, ai, own, mkt, infoBox, hc, speedCard, pc, textNote] : [resBox, infoBox, mkt, hc, speedCard, ai, own, pc, textNote];
-  // 見出しのナビ（押すとその場所へ。画面の上に固定）
   const navItems = [["sec-res", "結果", resBox.childElementCount > 0], ["sec-ai", "AI予想", true], ["sec-own", "馬券", true], ["sec-horses", "出走馬", true], ["sec-time", "タイム", !!speedCard], ["sec-text", "テキスト", true]]
     .filter((x) => x[2]).sort((a, b) => order.findIndex((n) => n && n.id === a[0]) - order.findIndex((n) => n && n.id === b[0]));
   body.append(secNav(navItems));
@@ -47,7 +41,6 @@ function renderResult() {
   body.append(sendBar(venue, race, res));
 }
 
-// 結果画面の上：レース名・条件の札・発走までの時間・オッズを更新・通知・レース映像
 function resultTop(body, venue, race, res, r) {
   const info = res.info;
   body.append(raceHead(venue, r));
@@ -59,7 +52,6 @@ function resultTop(body, venue, race, res, r) {
   else if (onPat === false) chips.append(el("span", "chip", "即PAT・A-PAT は発売なし"));
   body.append(chips);
 
-  // 発走までの時間と、オッズを取ってからの時間
   const tl = el("p", "time-line"); tl.id = "timeLine"; body.append(tl);
   const row = el("div", "btn-row");
   const again = el("button", "btn secondary"); again.id = "againBtn";
@@ -68,13 +60,11 @@ function resultTop(body, venue, race, res, r) {
   alarm.onclick = () => openReserve(venue, r);
   row.append(again, alarm);
   body.append(row);
-  // レース映像は画面の上の方に大きく出す（小窓で開くので、見ながらこの画面を操作できる）
   const lv = liveButton(venue, "wide"); lv.append(el("small", null, "小窓で開きます"));
   body.append(lv);
   updateTimeLine();
 }
 
-// レースの結果（発走後の「レース結果を取得」と、取れた結果のカード）
 function resultSection(venue, race, res) {
   const resBox = el("div", "sec-box"); resBox.id = "sec-res";
   const umNow = untilMin(state.date, res.info.start || race.time);
@@ -93,17 +83,14 @@ function resultSection(venue, race, res) {
   return resBox;
 }
 
-// 送る前の確認：AI への条件・予想オッズ・オッズの動き・オッズの注記・欠損
 function infoSection(venue, race, res) {
   const info = res.info;
   const infoBox = el("div", "sec-box");
   const cond = el("button", "cond-line");
   cond.append(el("span", null, "AI への条件"), el("b", null, betSummary(betSettings()) + (promptTemplate() ? "・指示文は書き換え中" : "")), el("span", "go", "変更 ›"));
   cond.onclick = () => { state.back = "result"; showSettings(); };
-  // AI の回答を記録したあとは、条件が「AI の予想」欄に出るので、記録する前（送る前の確認）だけ出す
   if (!(readRecords()[cacheKey(state.date, venue, race.no)] || {})["AI"]) infoBox.append(cond);
 
-  // オッズの動き（取り直したとき）
   if (res.info.predicted) {
     const pc = el("div", "card warn-card");
     pc.append(el("h3", null, "発売前：単勝は予想オッズです"));
@@ -126,7 +113,6 @@ function infoSection(venue, race, res) {
     }
     infoBox.append(dc);
   }
-  // オッズの注記（複勝の大口投票の疑い）
   if (info.odds_notes && info.odds_notes.length) {
     const nc = el("div", "card note-card"); nc.append(el("h3", null, "オッズの注記"));
     const ul = el("ul"); for (const n of info.odds_notes) ul.append(el("li", null, n)); nc.append(ul);
@@ -134,7 +120,6 @@ function infoSection(venue, race, res) {
     infoBox.append(nc);
   }
 
-  // 欠損（1行に畳む）
   if (info.warnings.length) {
     const w = el("details", "card warn-card"); keepOpen(w, "warn");
     const sm = el("summary");
@@ -148,7 +133,6 @@ function infoSection(venue, race, res) {
   return infoBox;
 }
 
-// 各馬（市場勝率と単勝。行をタップで過去5走）
 function horsesCard(info) {
   const hc = el("div", "card");
   const hh = el("h3", null, "各馬");
@@ -188,7 +172,6 @@ function horsesCard(info) {
   return hc;
 }
 
-// 同条件の走破タイム（過去5走のうち、今回と同じ競馬場・同じ距離のレースの最速）。無ければ null
 function speedCardOf(info) {
   const sp = info.speed;
   if (sp && sp.rows && sp.rows.length) {
@@ -214,7 +197,6 @@ function speedCardOf(info) {
 
 }
 
-// 画面の下に固定の「AI へ送る」「コピー」「即PAT」
 function sendBar(venue, race, res) {
   const bar = el("div", "send-bar");
   const send = el("button", "btn primary");
@@ -227,7 +209,6 @@ function sendBar(venue, race, res) {
   const copy = el("button", "btn secondary sub"); copy.innerHTML = ICON_COPY; copy.append(document.createTextNode("コピー"));
   copy.onclick = () => { markSent(venue, race); Native.copy(textFor(res)); toast("コピーしました"); };
   bar.append(send, copy);
-  // 投票の入口はいつも出す（発売カレンダーが手元にない・競馬場名が合わないときに消えないように）
   {
     const pat = el("button", "btn secondary sub");
     pat.innerHTML = ICON_PAT;
@@ -240,7 +221,6 @@ function sendBar(venue, race, res) {
 }
 
 
-// 結果画面の見出しナビ。押すとその場所へ移る。いま見ている場所に印を付ける
 function secNav(items) {
   const nav = el("nav", "sec-nav");
   nav.setAttribute("aria-label", "この画面の中の移動");
@@ -267,13 +247,11 @@ function markSecNav() {
   for (const b of nav.children) b.classList.toggle("on", b === cur);
 }
 window.addEventListener("scroll", () => { if (state.screen === "result") markSecNav(); }, { passive: true });
-// <details> の開閉を、画面を描き直しても保つ
 function keepOpen(d, key) {
   state.openDetails = state.openDetails || new Set();
   if (state.openDetails.has(key)) d.open = true;
   d.addEventListener("toggle", () => { if (d.open) state.openDetails.add(key); else state.openDetails.delete(key); });
 }
-// 説明文を「?」の中に畳む（押すと開く。開いた状態は描き直しても保つ）
 function addHelp(card, key, texts) {
   state.helpOpen = state.helpOpen || new Set();
   const h3 = card.querySelector("h3");
@@ -291,7 +269,6 @@ function addHelp(card, key, texts) {
   return card;
 }
 
-// 発走まで・取得から何分かを30秒ごとに書き直す。取得から10分以上たっていたら「オッズを更新」を目立たせる
 function updateTimeLine() {
   if (state.screen !== "result" || !state.result) return;
   const { race, res } = state.result;
@@ -304,12 +281,10 @@ function updateTimeLine() {
     const a = el("span"); a.append(document.createTextNode(um > 0 ? "発走まで " : ""), el("b", null, um > 0 ? fmtUntil(um).replace("あと", "") : "発走済み"));
     tl.append(a);
   }
-  // 発走まで90分を切ってから、取って10分以上たったオッズを目立たせる（前日や朝のうちは更新しても変わりにくい）
   const stale = um != null && um > 0 && um <= 90 && ago != null && ago >= 10;
   const agoText = ago < 1 ? "1分以内" : ago < 60 ? `${Math.floor(ago)}分前` : `${Math.floor(ago / 60)}時間${Math.floor(ago % 60)}分前`;
   if (ago != null) tl.append(el("span", stale ? "stale" : null, `オッズは${agoText}に取得`));
   again.className = "btn " + (stale ? "stale" : "secondary");
-  // 古いことは上の行（オッズは○分前に取得）と色で伝え、ボタンの文言は短く保つ
   again.textContent = um != null && um <= 0 ? "取り直す" : stale ? "! オッズを更新" : "オッズを更新";
 }
 
@@ -335,7 +310,6 @@ function horseDetail(h) {
   return d;
 }
 
-// ===== Kotlin から呼ばれる =====
 const App = {
   onRaceList(list) {
     state.loading = false;
@@ -353,7 +327,6 @@ const App = {
     const job = state.job;
     if (!job || state.screen !== "collect") return;
     if (!res) {
-      // 失敗・中止：進捗画面のまま、理由と戻る操作を出す
       const body = $("detailBody");
       const act = body.querySelector(".sticky-actions"); if (act) act.remove();
       const card = el("div", "card warn-card");
@@ -369,37 +342,31 @@ const App = {
     setPreview(false);
     const at = res.at;
     const c = readCache(); const ck = cacheKey(state.date, job.venue, job.race.no);
-    // 同じレースを取り直したときは、前回の収集と比べたオッズの動きを残す
     const prev = c[ck];
     if (prev && prev.info) res.diff = { prevAt: prev.at.slice(11, 16), items: KS.diffRaces(prev.info, res.info) };
-    // 取得済みのレース結果は取り直しても残す
     const entry = { at, text: res.text, info: res.info, diff: res.diff || null, result: (prev && prev.result) || null };
     c[ck] = entry; writeCache(c);
     ensureDataRecord(state.date, job.venue, job.race.no, entry, job.race.title);
     Native.copy(textFor(res));
     showResult(job.venue, job.race, Object.assign({}, entry), true);
   },
-  // 戻るボタン：一覧以外なら一覧へ戻して true、一覧なら false（アプリを閉じる）
   back() {
     if (!$("sheet").classList.contains("hidden")) { closeSheet(); return true; }
     if (state.debug) { setPreview(false); return true; }
     if (state.screen === "home") return false;
     if (state.screen === "settings" && state.back === "result" && state.result) { state.back = null; showScreen("result"); renderResult(); return true; }
     if (state.screen === "result" && state.fromRecords) { state.fromRecords = false; showRecords(); return true; }
-    // 設定の画面から開いた画面は、設定へ戻る
     if (state.parent === "prefs" && ["settings", "records", "about", "errors", "devtest"].includes(state.screen)) { showScreen("prefs"); renderPrefs(); return true; }
     if (state.screen === "collect" && state.job) { Native.cancel(); }
     goHome(); return true;
   },
   setTheme(t) { App.setSystemDark(t === "dark"); },
-  // 端末のダークモードの状態（Kotlin から起動時と切り替え時に届く）
   setSystemDark(d) { systemDark = !!d; applyTheme(); },
   onUpdateInfo(latest, error) { onUpdateInfo(latest, error); },
   openFromNotification(p) { openFromNotification(p); },
   onPatCalendar(month, data) { onPatCalendar(month, data); },
   onRaceResult(raceId, res) { onRaceResult(raceId, res); },
   onResultsDone(err) { onResultsDone(err); },
-  // 読み込んだファイルの中身（書き出しと同じ JSON。配列か {records: [...]}）を記録へ足す
   onImported(text, err) {
     if (text == null) { toast(err ? `読み込めませんでした（${err}）` : "読み込みを取りやめました"); return; }
     let items;
@@ -429,7 +396,6 @@ const App = {
     if (state.screen === "records") renderRecords();
   },
   onExported(ok, err) { toast(ok ? "書き出しました" : err ? `書き出せませんでした（${err}）` : "書き出しを取りやめました"); },
-  // アプリに戻ってきたとき：自動収集の結果・予約・送り先を読み直す
   onResume() {
     followToday();
     mergeBackgroundResults(); mergeRaceResults(); loadReservations(); updateRecBadge();
@@ -440,15 +406,10 @@ const App = {
     if (state.screen === "prefs") renderPrefs();
   },
   onUpdateState(s, detail) { onUpdateState(s, detail); },
-  // 画面に戻ってきた（窓が前に出た）とき。AI の回答がコピーされていれば記録を勧める
   onFocus() { checkClipboardAnswer(); },
 };
 window.App = App;
 
-// ===== AI の回答をクリップボードから読み込む =====
-// 結果画面で AI へ送った（コピーした）レースに戻ってきたとき、クリップボードに記録用ブロック（#PRED）があれば
-// 「このレースに記録しますか」と出す。送ってから3時間以内・AI の回答をまだ記録していないときだけ読む
-// （Android 12 以降はほかのアプリのコピーを読むと「貼り付けました」と出るため、必要なときだけ読む）
 const SENT_KEY = "keiba-sent";
 const SENT_TTL = KS.CONFIG.SENT_HOURS * 3600 * 1000;
 function markSent(venue, race) { store.set(SENT_KEY, { key: cacheKey(state.date, venue, race.no), at: Date.now() }); }
@@ -460,7 +421,6 @@ function checkClipboardAnswer() {
   if (!sent || sent.key !== key || Date.now() - sent.at > SENT_TTL) return;
   const rec = readRecords()[key];
   if (rec && rec["AI"]) return;
-  // クリップボードが前に見たときから変わっていなければ読まない
   let stamp = -1;
   try { stamp = Number(Native.clipStamp()); } catch (e) {}
   if (stamp > 0 && stamp === state.clipStamp) return;
@@ -488,8 +448,7 @@ function showClipOffer(key, text, parsed) {
 }
 function hideClipOffer() { const b = $("clipOffer"); if (b) b.remove(); }
 
-// ===== 版情報と更新 =====
-const UPDATE_KEY = "keiba-update";  // 最後に確認した結果（{at, latest}）
+const UPDATE_KEY = "keiba-update";
 const current = (() => { try { return JSON.parse(Native.appInfo()); } catch (e) { return { versionCode: 0, versionName: "?", commit: "", builtAt: "" }; } })();
 const upd = { checking: false, latest: null, error: null, at: null, state: null, detail: "" };
 (() => { try { const c = JSON.parse(localStorage.getItem(UPDATE_KEY) || "null"); if (c) { upd.latest = c.latest; upd.at = c.at; } } catch (e) {} })();
@@ -513,7 +472,6 @@ function onUpdateInfo(latest, error) {
 function onUpdateState(s, detail) { upd.state = s; upd.detail = detail; renderUpdateUi(); }
 
 function renderUpdateUi() {
-  // 一覧の上のお知らせ帯
   const bar = $("updateBar");
   if (hasUpdate()) {
     bar.replaceChildren();
@@ -533,7 +491,6 @@ function fmtAt(iso) { const d = new Date(iso); return isNaN(d) ? "" : `${d.getMo
 function showAbout() {
   showScreen("about");
   renderAbout();
-  // 開いたら確認する（直前に確認していれば省く）
   if (!upd.checking && (!upd.at || Date.now() - new Date(upd.at) > 60 * 1000)) checkUpdate();
 }
 
@@ -546,7 +503,6 @@ function renderAbout() {
   t.append(el("p", "num", `v${current.versionName}`));
   head.append(logo, t); body.append(head);
 
-  // 更新の状態
   const card = el("div", "card");
   const st = el("div", "status");
   if (upd.checking) { st.classList.add("run"); st.append(el("span", "ic"), el("span", null, "最新版を確認しています…")); }
@@ -580,7 +536,6 @@ function renderAbout() {
   row.append(again, page); card.append(row);
   body.append(card);
 
-  // 最近の変更
   if (upd.latest && upd.latest.changes && upd.latest.changes.length) {
     const c = el("div", "card");
     c.append(el("h3", null, "最近の変更"));
@@ -596,7 +551,6 @@ function renderAbout() {
     body.append(c);
   }
 
-  // 表示
   const tc = el("div", "card");
   tc.append(el("h3", null, "表示"));
   const seg = el("div", "seg");
@@ -610,7 +564,6 @@ function renderAbout() {
   tc.append(el("p", "note", "「自動」は端末のダークモードに合わせます"));
   body.append(tc);
 
-  // このビルド
   const ic = el("div", "card");
   ic.append(el("h3", null, "このビルド"));
   const dl = el("dl", "kv");

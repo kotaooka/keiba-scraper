@@ -18,15 +18,12 @@ kt_src = (ROOT / "android/app/src/main/java/io/github/kotaooka/keiba/Config.kt")
 kt = {k: float(v) for k, v in re.findall(r"const val (\w+) = ([\d.]+)", kt_src)}
 
 errors = []
-# PC版にもある値
 for name in ("PAYBACK_MAX_ODDS", "CLV_VIEW_POINTS", "VERDICT_MIN_RACES", "DAY_RESULTS_MAX"):
     if getattr(ks, name) != js.get(name):
         errors.append(f"{name}: PC版 {getattr(ks, name)} ／ アプリ {js.get(name)}")
-# Kotlin にもある値
 for name, v in kt.items():
     if js.get(name) is None or float(js[name]) != v:
         errors.append(f"{name}: Kotlin {v} ／ アプリ {js.get(name)}")
-# 指示文の「元返し」の倍率が設定値どおりか
 if f"下限が{ks.PAYBACK_MAX_ODDS}倍以下" not in ks.prompt_text():
     errors.append("指示文に PAYBACK_MAX_ODDS が入っていない")
 

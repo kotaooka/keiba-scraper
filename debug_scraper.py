@@ -31,10 +31,8 @@ def fetch(page, url, label):
     """指定URLを開いてHTMLを返す。networkidleまで最大30秒待機"""
     print(f"\n[{label}] 読み込み中: {url}")
     try:
-        # networkidleで動的コンテンツの読み込みを待つ
         page.goto(url, wait_until="networkidle", timeout=30000)
     except Exception:
-        # タイムアウト時もHTMLを取得して確認する
         print(f"  ※タイムアウト（現時点のHTMLで続行）")
     time.sleep(3)
     return page.content()
@@ -44,7 +42,6 @@ def analyze(html, label):
     soup = BeautifulSoup(html, "html.parser")
     lines = [f"=== {label} HTML解析レポート ===", f"HTML長: {len(html)} bytes", ""]
 
-    # --- テーブル一覧 ---
     tables = soup.find_all("table")
     lines.append(f"【テーブル数】{len(tables)}")
     for i, t in enumerate(tables[:10]):
@@ -52,7 +49,6 @@ def analyze(html, label):
         lines.append(f"  table[{i}] class={t.get('class')} id={t.get('id')} → {len(rows)}行")
     lines.append("")
 
-    # --- trのクラス一覧 ---
     tr_classes = {}
     for tr in soup.find_all("tr"):
         c = tuple(tr.get("class") or [])
@@ -62,7 +58,6 @@ def analyze(html, label):
         lines.append(f"  {list(c) or '(クラスなし)'} : {cnt}個")
     lines.append("")
 
-    # --- tdを5個以上持つtrの最初の3行 ---
     lines.append("【tdが5個以上の行（最初の3件）】")
     found = 0
     for tr in soup.find_all("tr"):
@@ -77,7 +72,6 @@ def analyze(html, label):
         lines.append("  （見つかりませんでした）")
     lines.append("")
 
-    # --- 馬名らしき要素を探す ---
     lines.append("【'HorseName'または'horse'を含むクラスの要素】")
     candidates = soup.find_all(class_=lambda c: c and any(
         kw in " ".join(c).lower() for kw in ["horse", "shutuba", "race_table"]
@@ -88,7 +82,6 @@ def analyze(html, label):
         lines.append("  （見つかりませんでした）")
     lines.append("")
 
-    # --- JavaScript読み込み前の可能性チェック ---
     if len(html) < 5000:
         lines.append("⚠️ HTMLが非常に短い（JSで動的読み込みの可能性）")
         lines.append("   → headless=False で試してみてください")
@@ -113,21 +106,18 @@ def main():
         )
         page = context.new_page()
 
-        # 出馬表
         html_shutuba = fetch(page, url_shutuba, "出馬表")
         (OUTPUT_DIR / "shutuba.html").write_text(html_shutuba, encoding="utf-8")
         report_s = analyze(html_shutuba, "出馬表")
         print(report_s)
         (OUTPUT_DIR / "report_shutuba.txt").write_text(report_s, encoding="utf-8")
 
-        # オッズ
         html_odds = fetch(page, url_odds, "オッズ")
         (OUTPUT_DIR / "odds.html").write_text(html_odds, encoding="utf-8")
         report_o = analyze(html_odds, "オッズ")
         print(report_o)
         (OUTPUT_DIR / "report_odds.txt").write_text(report_o, encoding="utf-8")
 
-        # 上位人気一覧（三連複の人気上位をここから読む）
         url_ninki = f"https://nar.netkeiba.com/odds/?race_id={race_id}&type=b0"
         html_ninki = fetch(page, url_ninki, "上位人気一覧")
         (OUTPUT_DIR / "odds_ninki.html").write_text(html_ninki, encoding="utf-8")
@@ -135,7 +125,6 @@ def main():
         print(report_n)
         (OUTPUT_DIR / "report_ninki.txt").write_text(report_n, encoding="utf-8")
 
-        # 結果（レース確定後のみ。検証機能の着順・払戻が読めないとき用）
         url_result = f"https://nar.netkeiba.com/race/result.html?race_id={race_id}"
         html_result = fetch(page, url_result, "結果")
         (OUTPUT_DIR / "result.html").write_text(html_result, encoding="utf-8")

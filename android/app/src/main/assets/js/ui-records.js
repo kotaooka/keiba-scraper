@@ -1,22 +1,14 @@
-// 予想の記録と答え合わせ：AI の予想欄・買った馬券・AI なしの目安・記録の画面・収支の推移と内訳・CLV
-// ui.html から順に読み込む（ふつうの <script> なので、上のファイルの const や function はそのまま使える）。
-// 読み込む順番に意味がある（ui-core → ui-result → ui-records → ui-settings）。起動時の処理は ui-settings.js の最後
-// ===== 予想の記録と答え合わせ =====
-// 形式は PC版の output/records/<race_id>.json と同じ（書き出して PC版の verify にもかけられる）。キーは cacheKey
 const REC_KEY = "keiba-records", AI_TEXT_KEY = "keiba-ai-texts";
-// 記録を読む（古い形式の記録は今の形式に直して返す）
 const readRecords = () => {
   const o = store.get(REC_KEY, {}), out = {};
   for (const [k, r] of Object.entries(o)) { const m = KS.migrateRecord(r); if (m) out[k] = m; }
   return out;
 };
-// 端末の時刻（日本時間）で「YYYY-MM-DD HH:MM:SS」。PC版の記録と同じ形
 function localStamp(d) {
   d = d || jstNow();
   const z = (n) => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}`;
 }
-// 0.4.18 までは記録時刻・取得時刻を UTC で残していたので、1回だけ端末の時刻に直す
 (function fixUtcStamps() {
   const FLAG = "keiba-stamp-local";
   try {
@@ -34,11 +26,10 @@ function localStamp(d) {
       }
       store.set(REC_KEY, recs);
     }
-  } catch (e) { /* 直せなくても画面は動かす */ } finally {
+  } catch (e) { } finally {
     store.set(FLAG, true);
   }
 })();
-// 読み込んだ記録の形を確かめる（PC版の output/records/*.json と同じ形）
 function validRecord(r) {
   const isObj = (x) => x && typeof x === "object" && !Array.isArray(x);
   if (!isObj(r) || typeof r["日付"] !== "string" || !/^\d{8}$/.test(r["日付"]) || typeof r["競馬場"] !== "string" || !r["競馬場"]) return false;
@@ -46,7 +37,6 @@ function validRecord(r) {
   if (r["AI"] != null) {
     const a = r["AI"];
     if (!isObj(a) || !isObj(a["予想"]) || !Array.isArray(a["買い目"])) return false;
-    // 予想は各馬の推定勝率・推定複勝率が数
     if (!Object.values(a["予想"]).every((v) => isObj(v) && Number.isFinite(v["勝率"]) && Number.isFinite(v["複勝率"]))) return false;
     const okBets = (xs) => xs.every((b) => isObj(b) && typeof b["券種"] === "string" && typeof b["組み合わせ"] === "string" && Number.isFinite(b["金額"]));
     if (!okBets(a["買い目"])) return false;
@@ -60,39 +50,31 @@ function validRecord(r) {
   if (r["結果"] != null) {
     const x = r["結果"];
     if (!isObj(x) || !isObj(x["着順"]) || !isObj(x["払戻"])) return false;
-    // 払戻は券種ごとに {組み合わせ: 円}
     if (!Object.values(x["払戻"]).every((t) => isObj(t) && Object.values(t).every((v) => Number.isFinite(v)))) return false;
   }
   return true;
 }
-// 記録の新しさ（収集時刻。無ければ AI の記録時刻、それも無ければレースの日付）
 function recOrder(r) {
   const d = String(r["日付"] || "");
   const fromDate = d.length === 8 ? `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)} 00:00` : "";
   return String(r["収集時刻"] || (r["AI"] && r["AI"]["記録時刻"]) || fromDate);
 }
 function writeRecords(recs) {
-  // AI の回答か買った馬券のある記録は新しい順に 500件、データだけの記録（AI なし）は新しい順に 300件まで残す
-  // （端末の保存の上限を超えないように。全部の控えは自動バックアップと書き出しにある）
   const keys = Object.keys(recs).sort((a, b) => recOrder(recs[b]).localeCompare(recOrder(recs[a])));
   const main = keys.filter((k) => !isDataOnly(recs[k])).slice(0, KS.CONFIG.RECORDS_MAX), data = keys.filter((k) => isDataOnly(recs[k])).slice(0, KS.CONFIG.DATA_RECORDS_MAX);
   const out = {}; for (const k of keys) if (main.includes(k) || data.includes(k)) out[k] = recs[k];
   store.set(REC_KEY, out);
 }
 function saveAiText(key, text) {
-  // AI の回答の全文は大きいので、新しい30件だけ残す
   const t = store.get(AI_TEXT_KEY, {}); t[key] = { at: Date.now(), text };
   const keys = Object.keys(t).sort((a, b) => t[b].at - t[a].at).slice(0, 30);
   store.set(AI_TEXT_KEY, Object.fromEntries(keys.map((k) => [k, t[k]])));
 }
-// 発走から何分たったか（記録の日付と発走時刻から）
 function sinceStart(rec) { const u = untilMin(rec["日付"], rec["発走"]); return u == null ? null : -u; }
-// 結果を取りに行ってよい記録（AI の回答があり、結果がまだで、発走から15分たった）
 function pendingResults() {
   return Object.entries(readRecords()).filter(([, r]) => !isDataOnly(r) && !r["結果"] && r.race_id && (sinceStart(r) ?? 0) >= KS.CONFIG.RESULT_DELAY_MINUTES);
 }
 
-// 結果画面の「AI の回答を貼り付けて記録」。given はクリップボードから先に読んでおいた回答
 function pasteAiAnswer(given) {
   const { venue, race, res } = state.result;
   let text = typeof given === "string" ? given : "";
@@ -107,15 +89,12 @@ function pasteAiAnswer(given) {
   const prevResult = recs[key] && recs[key]["結果"];
   const rec = Object.assign(KS.newRecord(state.date, venue, race.no, res), { "発走": res.info.start || race.time || "", "EV_MIN": betSettings().ev_min });
   rec["AI"] = Object.assign(parsed, { "記録時刻": localStamp() });
-  // 画面に期待値を出すため、記録したときのオッズ（買い目ごと）・予算・総評も残す（PC版はこれらを使わない）
   rec["AI"]["オッズ"] = parsed["買い目"].map((b) => { const o = betOddsOf(b, res.info); return o ? o.text : null; });
   if (parsed["的中買い目"]) rec["AI"]["的中オッズ"] = parsed["的中買い目"].map((b) => { const o = betOddsOf(b, res.info); return o ? o.text : null; });
-  // 記録したときの買い方と条件（指示文を書き換えていて #HIT が無いときは期待値重視として扱う）
   { const bs = betSettings(); rec["買い方"] = bs.mode !== "ev" && !parsed["的中買い目"] && promptTemplate() ? "ev" : bs.mode; rec["HIT_MIN"] = bs.hit_min; rec["HIT_EV_MIN"] = bs.hit_ev_min; }
   rec["AI"]["総評"] = aiComment(text);
   rec["予算"] = betSettings().budget;
   if (res.info.predicted) rec["予想オッズ"] = true;
-  // 貼り直したときも、取得済みの結果と買った馬券は残す
   if (prevResult) rec["結果"] = prevResult;
   if (recs[key] && Array.isArray(recs[key]["購入"])) { rec["購入"] = recs[key]["購入"]; rec["購入時刻"] = recs[key]["購入時刻"]; }
   recs[key] = rec;
@@ -126,8 +105,6 @@ function pasteAiAnswer(given) {
   renderResult(); updateRecBadge();
 }
 
-// AI の回答や買った馬券がないレースも、収集したら記録を作り、結果まで残す（あとで分析に使うデータ。通知はしない）。
-// AI の回答・買った馬券・結果のある記録はそのまま。データだけの記録は、取り直したら新しいオッズで作り直す
 function ensureDataRecord(date, venue, no, res, title) {
   const key = cacheKey(date, venue, no);
   const recs = readRecords();
@@ -138,7 +115,6 @@ function ensureDataRecord(date, venue, no, res, title) {
     if (!rec.race_id) return;
     if (res.info && res.info.predicted) rec["予想オッズ"] = true;
   }
-  // AI なしの目安：発走前の収集なら、そのときのオッズで出し直して残す（結果が出たあとは変えない）
   const um = untilMin(date, rec["発走"]);
   if (!rec["結果"] && (um == null || um > 0)) {
     try {
@@ -149,11 +125,9 @@ function ensureDataRecord(date, venue, no, res, title) {
   recs[key] = rec; writeRecords(recs);
   if (isNew) scheduleResultCheck(key, rec, { title: title || "" });
 }
-// AI なしの目安で買い目を出したレース（見送りは含めない）も、AI の回答・買った馬券と同じく一覧に出して残す
 const marketBetsOf = (r) => (r && Array.isArray(r["市場買い目"]) ? r["市場買い目"] : []);
 const isDataOnly = (r) => !!r && !r["AI"] && !ownBetsOf(r).length && !marketBetsOf(r).length;
 
-// 発走の15分後に結果を自動で1回取り、的中・不的中を通知する（アプリを閉じていても。Kotlin の Reservations）
 function scheduleResultCheck(key, rec, race) {
   const um = untilMin(rec["日付"], rec["発走"]);
   if (um == null || !rec.race_id) return;
@@ -165,7 +139,6 @@ function scheduleResultCheck(key, rec, race) {
       own_bets: ownBetsOf(rec).length ? rec["購入"] : null,
       mode: rec["AI"] ? (rec["買い方"] || "ev") : "none" }));
   } catch (e) { logError("結果の自動取得の予約", e); }
-  // 発走5分前にオッズを取り直して、買い目の期待値を確かめる（AI の回答を記録したレースだけ）
   try {
     if (rec["AI"] && preCheckOn() && Native.schedulePreCheck) {
       const bs = betSettings();
@@ -177,7 +150,6 @@ function scheduleResultCheck(key, rec, race) {
     }
   } catch (e) { logError("締切前の確認の予約", e); }
 }
-// アプリを閉じている間に自動で取った結果を、記録へ入れる
 function mergeRaceResults() {
   let list = [];
   try { list = JSON.parse(Native.takeRaceResults() || "[]"); } catch (e) { logError("裏で取った結果の読み込み", e); }
@@ -193,7 +165,6 @@ function mergeRaceResults() {
   writeRecords(recs);
 }
 
-// 結果を取りに行く（race_id の配列）。1件ずつ App.onRaceResult で返ってくる
 function fetchResults(keys) {
   const recs = readRecords();
   const ids = keys.map((k) => recs[k] && recs[k].race_id).filter(Boolean);
@@ -204,7 +175,6 @@ function fetchResults(keys) {
   if (state.screen === "records") renderRecords();
   Native.fetchResults(JSON.stringify(ids));
 }
-// 結果画面の「レース結果を取得」：このレースの結果ページを1回読む（記録が無くても読める）
 function fetchRaceResult(venue, race) {
   const raceId = KS.raceIdOf(state.date, venue, race.no);
   if (!raceId) { toast("この競馬場の結果ページが分かりません"); return; }
@@ -216,7 +186,6 @@ function fetchRaceResult(venue, race) {
   renderResult();
   Native.fetchResults(JSON.stringify([raceId]));
 }
-// 結果のカード（着順と払戻）
 function resultCard(r, info) {
   const c = el("div", "card result-card");
   const h = el("h3", null, "レース結果");
@@ -253,7 +222,6 @@ function resultCard(r, info) {
 }
 function onRaceResult(raceId, res) {
   if (state.fetching) state.fetching.done++;
-  // 結果画面から取ったレース：収集済みのデータにも結果を置く（記録が無くても表示できるように）
   const ck = state.resultTargets && state.resultTargets[raceId];
   if (ck) {
     delete state.resultTargets[raceId];
@@ -290,13 +258,10 @@ function onResultsDone(err) {
   if (state.screen === "records") renderRecords();
   if (state.screen === "result" && state.result) renderResult();
 }
-// その日の記録の収支（AI の買い目どおりに買ったとして）。記録が無ければ null
-// 的中重視の買い目を記録したレースか（#HIT を読んだか、買い方が的中重視・両方。PC版の集計と同じ判定）
 function hasHitOf(r) { return !!r["AI"] && (Array.isArray(r["AI"]["的中買い目"]) || ["hit", "both"].includes(r["買い方"])); }
 function dayPnl(date) {
   const rs = Object.values(readRecords()).filter((r) => r["日付"] === date && (r["AI"] || ownBetsOf(r).length));
   if (!rs.length) return null;
-  // 自分の馬券・期待値重視（買い目）・的中重視（的中買い目）を別々に足す
   let d = 0, settled = 0, hd = 0, hSettled = 0, od = 0, oSettled = 0;
   for (const r of rs) {
     if (!r["結果"]) continue;
@@ -313,13 +278,8 @@ function dayPnl(date) {
 }
 function updateRecBadge() { const n = pendingResults().length; $("recDot").classList.toggle("hidden", !n); }
 
-// 結果画面の「AI の予想」欄
-// 買い目のオッズ（収集したデータから。単勝・複勝は各馬、ワイド・3連複は人気上位10組にあれば）。
-// 返り値 {text: 表示, low: 期待値・払戻の計算に使う倍率（幅があるときは下限）} か null
-// 買い目のオッズと AI の見積もった的中率は scraper.js の計算を使う（締切前の点検と同じ計算にするため）
 const betOddsOf = (b, info) => KS.betOddsFromInfo(b, info);
 const betProbOf = (b, pred) => KS.betProbOf(b, pred);
-// AI の回答から総評の一文を取り出す（見出し「総評」の行か、その次の行）
 function aiComment(text) {
   const lines = String(text || "").replace(/\r/g, "").split("\n");
   for (let i = 0; i < lines.length; i++) {
@@ -331,7 +291,6 @@ function aiComment(text) {
   }
   return "";
 }
-// 発走の15分後の時刻（"HH:MM"）
 function resultTimeOf(rec) {
   const m = /^(\d{1,2}):(\d{2})$/.exec(rec["発走"] || "");
   if (!m) return "";
@@ -339,8 +298,6 @@ function resultTimeOf(rec) {
   return `${String(Math.floor(t / 60) % 24).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
 }
 
-// ===== AI の予想欄 =====
-// AI の推定勝率から Harville 法で計算した的中率を引く関数（複勝・ワイド・3連複の見積もりと比べる）。推定勝率が欠けていれば常に null
 function aiCalcProb(info, pred) {
   const running = (info.horses || []).filter((x) => !x.cancel);
   const probs = {};
@@ -361,12 +318,10 @@ function aiCalcProb(info, pred) {
   };
 }
 
-// 買い目1点の行。ctx は {rec, info, pred, updated, recOdds, settled, evMin, calcProbOf}。返り値は {row, kelly}（kelly はケリーの金額か null）
 function betRow(b, i, ctx) {
   const { rec, info, pred, updated, recOdds, settled, evMin, calcProbOf } = ctx;
   const s = settled && settled[i];
   const row = el("div", "bet");
-  // 1行目：券種・組み合わせ（馬名）・金額・結果
   const top = el("div", "bet-top");
   const names = b["券種"].startsWith("枠") ? "" : b["組み合わせ"].split("-").map((n) => ((info.horses || []).find((x) => String(parseInt(x.no, 10)) === n) || {}).name || "").filter(Boolean).join("・");
   const what = el("span", "bet-what");
@@ -379,7 +334,6 @@ function betRow(b, i, ctx) {
   }
   row.append(top);
   if (names && b["組み合わせ"].split("-").length > 1) row.append(el("div", "bet-names", names));
-  // オッズ・当たる確率・期待値を3列で。記録のあとにオッズを取り直していれば「今」の値も並べる
   const atRec = recOdds[i] ? { text: recOdds[i], low: parseFloat(/\d+(\.\d+)?/.exec(recOdds[i]) || "") } :
     (b["券種"] === "単勝" && rec["馬"] && rec["馬"][b["組み合わせ"]] ? { text: rec["馬"][b["組み合わせ"]]["単勝"], low: parseFloat(rec["馬"][b["組み合わせ"]]["単勝"]) } :
     (!updated ? betOddsOf(b, info) : null));
@@ -404,15 +358,12 @@ function betRow(b, i, ctx) {
     cell("当たる確率", p != null ? `${(p * 100).toFixed(1)}%` : "--"),
     cell("期待値", ev1 != null ? ev1.toFixed(2) : "--", ev1 != null ? `ev ${evCls(ev1)}` : "ev", ev2 != null ? `今 ${ev2.toFixed(2)}` : null, ev2 != null ? evCls(ev2) : null));
   row.append(kpi);
-  // 補足の1行：当たったときの払戻・AI の推定勝率から計算した的中率（Harville 法）・ケリー基準の金額の目安
   const extra = [];
   if (recOk) extra.push(el("span", null, `当たれば ${yen(Math.floor(b["金額"] / 100) * Math.round(atRec.low * 100))}${wide ? "以上" : ""}`));
   const cp = calcProbOf(b);
-  // AI の推定勝率から計算した的中率は、AI の見積もりと大きく違うときだけ出す（同じくらいなら読む意味がないので）
   if (cp != null && p != null && Math.abs(p - cp) > Math.max(KS.CONFIG.CALC_FAR_POINTS, cp * KS.CONFIG.CALC_FAR_RATIO)) {
     extra.push(el("span", "calc-far", `勝率から計算 ${(cp * 100).toFixed(1)}%（AI と差が大きい）`));
   }
-  // 複勝・ワイドで下限が1.1倍以下は、当たってもほぼ元返し（指示文でも選ばないよう伝えている）
   const lowNow = nowDiff ? now.low : recOk ? atRec.low : null;
   if ((b["券種"] === "複勝" || b["券種"] === "ワイド") && lowNow != null && lowNow <= KS.CONFIG.PAYBACK_MAX_ODDS) extra.push(el("span", "calc-far", "元返しに近い（当たっても増えない）"));
   const ko = lowNow;
@@ -422,14 +373,11 @@ function betRow(b, i, ctx) {
   return { row, kelly: ka };
 }
 
-// 買い目の合計・ケリーの合計・どれかが当たる確率
 function betTotals(bets, pred, kellyTotal, kellyN) {
   const total = bets.reduce((t, b) => t + b["金額"], 0);
   const sum = el("p", "bet-total");
   sum.append(document.createTextNode(`合計 ${yen(total)}`));
   if (kellyN) sum.append(el("span", "kelly-total", kellyTotal > 0 ? `ケリー${kellyLabel()}の目安 合計 ${yen(kellyTotal)}` : `ケリー${kellyLabel()}ではすべて見送り`));
-  // どれかが当たる確率（AI の見積もり）。同じ券種の別の組み合わせ（単勝どうし・三連複どうしなど）は同時に当たらないので足せる。
-  // 複勝・ワイドや券種が混ざると同時に当たることがあるので、幅（いちばん高い確率〜足した確率）で出す
   const ps = bets.map((b) => betProbOf(b, pred));
   if (ps.length && ps.every((x) => x != null)) {
     const exclusive = new Set(bets.map((b) => b["券種"])).size === 1 && !["複勝", "ワイド"].includes(bets[0]["券種"]) &&
@@ -444,7 +392,6 @@ function betTotals(bets, pred, kellyTotal, kellyN) {
   return sum;
 }
 
-// 買い目の一覧（key: "買い目" か "的中買い目"）
 function betSection(ctx, key, oddsKey, title, condText, evMin) {
   const { rec, pred } = ctx;
   const ai = rec["AI"];
@@ -454,7 +401,6 @@ function betSection(ctx, key, oddsKey, title, condText, evMin) {
   const bets = ai[key] || [];
   const settled = rec["結果"] ? KS.settleBets(rec, key) : null;
   if (!bets.length) { c.append(el("p", "ai-skip", "見送り（条件を満たす買い目なし）")); return c; }
-  // 記録したときのオッズと、今のオッズ（記録のあとに取り直していれば）
   const rowCtx = Object.assign({}, ctx, { recOdds: ai[oddsKey] || [], settled, evMin });
   const list = el("div", "bet-list");
   let kellyTotal = 0, kellyN = 0;
@@ -472,7 +418,6 @@ function betSection(ctx, key, oddsKey, title, condText, evMin) {
   return c;
 }
 
-// 市場と AI の比較の表（AI の推定勝率の高い順に6頭。買った馬は必ず入れる）。出す馬がいなければ null
 function aiCompareTable(rec, info, pred) {
   const ai = rec["AI"];
   const boughtNos = new Set();
@@ -502,7 +447,6 @@ function aiCompareTable(rec, info, pred) {
   return tb;
 }
 
-// 結果が出る前／出たあとの一言（結果の着順、または結果をいつ取るか）
 function aiResultNote(rec) {
   if (rec["結果"]) {
     const top = Object.entries(rec["結果"]["着順"]).filter(([, r]) => /^[123]$/.test(r)).sort((a, b) => +a[1] - +b[1]).map(([n, r]) => `${r}着 ${n}番`).join("・");
@@ -543,7 +487,6 @@ function aiCard(venue, race) {
   const hitMin0 = rec["HIT_MIN"] != null ? rec["HIT_MIN"] : bs.hit_min;
   if (rec["予算"]) c.append(el("p", "ai-cond", `予算 ${yen(rec["予算"])}` + (hasHit && rec["買い方"] !== "hit" ? "（期待値重視・的中重視それぞれ）" : "")));
   const ctx = { rec, info, pred, updated, calcProbOf: aiCalcProb(info, pred) };
-  // 期待値重視（#BET）を出す。的中重視（#HIT）を記録していれば続けて出す（的中重視だけのときは期待値重視を省く）
   if (!(hasHit && rec["買い方"] === "hit")) c.append(betSection(ctx, "買い目", "オッズ", hasHit ? "期待値重視" : "", `期待値 ${KS.fmtEv(evMin0)} 以上`, evMin0));
   if (hasHit) c.append(betSection(ctx, "的中買い目", "的中オッズ", "的中重視", `的中率 ${hitMin0}%以上・期待値 ${KS.fmtEv(hitEv0)} 以上`, hitEv0));
   if (ai["総評"]) c.append(el("p", "ai-comment", `「${ai["総評"]}」`));
@@ -557,7 +500,6 @@ function aiCard(venue, race) {
   return addHelp(c, "ai", aiHelp);
 }
 
-// 「貼り直す」「記録を消す」
 function aiRecordButtons(key, race) {
   const row = el("div", "btn-row"); row.style.marginTop = "10px";
   const again = el("button", "btn quiet", "貼り直す"); again.onclick = pasteAiAnswer;
@@ -566,7 +508,6 @@ function aiRecordButtons(key, race) {
     if (!del.dataset.armed) { del.dataset.armed = "1"; del.textContent = "もう一度押すと消します"; return; }
     const r = readRecords();
     if (ownBetsOf(r[key]).length) {
-      // 買った馬券は残し、AI の回答だけ消す
       r[key]["AI"] = null; delete r[key]["買い方"]; writeRecords(r); scheduleResultCheck(key, r[key], race);
     } else { delete r[key]; writeRecords(r); try { Native.cancelResultCheck(key); } catch (e) {} }
     renderResult(); updateRecBadge(); toast("AI の予想の記録を消しました");
@@ -575,8 +516,6 @@ function aiRecordButtons(key, race) {
   return row;
 }
 
-// ===== AI なしの目安（市場の歪み） =====
-// 単勝オッズの市場勝率から計算した的中率と、複勝・ワイド・3連複のオッズのずれから出す買い目。予想ではない
 function marketCard(venue, race, info) {
   const c = el("div", "card market-card");
   c.append(el("h3", null, "AI なしの目安"));
@@ -598,7 +537,6 @@ function marketCard(venue, race, info) {
   }
   if (mp.bets.length) c.append(el("p", "bet-total", `選んだ組：${mp.bets.map((b) => `${b["券種"]} ${b["組み合わせ"]} ${yen(b["金額"])}`).join("・")}`));
   if (mp.reason) c.append(el("p", "ai-skip", mp.reason));
-  // 結果が出たら、収集したときに残した買い目で答え合わせ
   if (rec && rec["結果"] && Array.isArray(rec["市場買い目"])) {
     let rows = null;
     try { rows = KS.settleBets(rec, "市場買い目"); } catch (e) { logError("AI なしの目安の答え合わせ", e); }
@@ -615,9 +553,7 @@ function marketCard(venue, race, info) {
   ]);
 }
 
-// ===== 買った馬券（自分で実際に買ったもの。AI の買い目とは別に記録して答え合わせする） =====
 function ownBetsOf(r) { return r && Array.isArray(r["購入"]) ? r["購入"] : []; }
-// 買った馬券を保存する（記録が無ければ、収集したデータから記録を作る）
 function saveOwnBets(venue, race, list) {
   const res = state.result.res;
   const key = cacheKey(state.date, venue, race.no);
@@ -699,7 +635,6 @@ function ownCard(venue, race) {
   }
   return c;
 }
-// 1点ずつ入れるシート（券種・馬番・金額）
 function openOwnSheet(venue, race) {
   const info = state.result.res.info;
   const horses = (info.horses || []).filter((x) => !x.cancel);
@@ -749,11 +684,7 @@ function openOwnSheet(venue, race) {
   sh.classList.remove("hidden"); $("sheetScrim").classList.remove("hidden");
 }
 
-// ===== 記録と答え合わせの画面 =====
 function showRecords() { state.back = null; showScreen("records"); renderRecords(); }
-// ===== 回収率の推移と内訳 =====
-// 記録を発走の順（日付・発走時刻・競馬場・レース番号）に並べ、買った・買い目のあるレースだけで収支を足し上げる。
-// 期待値重視・的中重視の数え方は computeSummary（PC版の _bet_summary）と同じ
 function trendSeries(records) {
   const done = records.filter((r) => r["結果"]).sort((a, b) =>
     `${a["日付"]} ${a["発走"] || ""} ${a["競馬場"]} ${String(a["レース番号"]).padStart(2, "0")}`.localeCompare(`${b["日付"]} ${b["発走"] || ""} ${b["競馬場"]} ${String(b["レース番号"]).padStart(2, "0")}`));
@@ -776,7 +707,6 @@ function trendSeries(records) {
     }
     if (pts.length) out.push(Object.assign({ pts, spent, ret }, d));
   }
-  // AI の的中重視が無いときは「AI期待値」を「AI」と書く
   if (!out.some((x) => x.id === "hit")) out.forEach((x) => { if (x.id === "ev") x.label = "AI"; });
   return out;
 }
@@ -786,12 +716,10 @@ function trendCard(records) {
   const c = el("div", "card");
   c.append(el("h3", null, "収支の推移"));
   const W = 340, H = 190, L = 50, R = 10, T = 12, B = 26;
-  // 線は 0（買う前）から引く。そのため1レースでも線になる
   const n = Math.max(...series.map((x) => x.pts.length)) + 1;
   const vals = series.flatMap((x) => x.pts.map((p) => p.cum)).concat([0]);
   let lo = Math.min(...vals), hi = Math.max(...vals);
   if (hi - lo < 1000) { const m = (hi + lo) / 2; lo = m - 500; hi = m + 500; }
-  // 目盛りは 1・2・5 の刻み
   const raw = (hi - lo) / 4, mag = Math.pow(10, Math.floor(Math.log10(raw)));
   const step = [1, 2, 5, 10].map((k) => k * mag).find((v) => v >= raw);
   lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
@@ -815,7 +743,6 @@ function trendCard(records) {
     mk("circle", { cx: x(s1.pts.length), cy: y(last.cum), r: 3, class: `dot ln-${s1.id}` });
   }
   c.append(svg);
-  // 凡例（線の種類と最後の値）
   const lg = el("div", "trend-legend");
   for (const s1 of series) {
     const last = s1.pts[s1.pts.length - 1];
@@ -826,7 +753,6 @@ function trendCard(records) {
   c.append(lg);
   return addHelp(c, "trend", ["買ったレース（AI と目安は買い目のあったレース）だけを発走の順に並べ、収支を足し上げています。「目安」は AI なしの目安です。30レース未満は偶然の当たり外れで大きく動くので、傾向の判断には使えません"]);
 }
-// 締切オッズとの比較（CLV）のカード（PC版の format_clv と同じ内容）
 function clvCard(clv) {
   const c = el("div", "card");
   c.append(el("h3", null, "締切オッズとの比較（CLV）"));
@@ -851,7 +777,6 @@ function clvCard(clv) {
   return addHelp(c, "clv", ["1倍より大きいほど、記録したときのオッズが締切より有利だったことを示します。回収率より少ないレース数で、予想に腕があるかが見える指標です。結果ページの確定単勝オッズを読めたレース（v0.4.35 から）で数えます"]);
 }
 
-// 内訳の表（競馬場別・月別など）。rows は computeSummary の bet_rows（買い目1点ずつ）
 function breakdownTable(label, rows, keyOf) {
   const groups = new Map();
   for (const x of rows) {
@@ -884,26 +809,20 @@ function renderRecords() {
   const bar = recordsFetchBar(recs);
   if (bar) body.append(...bar);
   const sm = safeSummary(all);
-  // 回収率（自分の馬券・AI の期待値重視・AI の的中重視は別々に）
   if (!sm.own_bets && !sm.bets && !sm.hit_bets && !sm.market_bets) {
     const c0 = el("div", "card"); c0.append(el("h3", null, "回収率"), el("p", "note", "結果まで記録したレースがまだありません")); body.append(c0);
   }
-  // 収支の推移（発走の順に足し上げる）
   { const tc = trendCard(all); if (tc) body.append(tc); }
   for (const [bb, title, rowsAll] of [[sm.own_bets, "回収率：自分で買った馬券", sm.own_bet_rows], [sm.bets, sm.hit_bets ? "回収率：AI 期待値重視" : sm.own_bets ? "回収率：AI の買い目" : "回収率", sm.bet_rows], [sm.hit_bets, "回収率：AI 的中重視", sm.hit_bet_rows], [sm.market_bets, "回収率：AI なしの目安", sm.market_bet_rows]]) {
     if (bb) body.append(roiCard(bb, title, rowsAll, sm));
   }
-  // 締切オッズとの比較（CLV）
   if (sm.clv) body.append(clvCard(sm.clv));
   body.append(recordsList(recs), recordsActions());
-  // 推定勝率の精度（判断は CLV と回収率で足りるので、いちばん下に置く）
   body.append(brierCard(sm));
 }
 
-// 「結果待ち ○件」のボタン（取得中なら進み具合）。出すものがなければ null
 function recordsFetchBar(recs) {
   const pend = pendingResults();
-  // データだけの記録（AI の回答なし）で結果がまだのもの。ふだんは裏で取るが、取れなかった分はここでまとめて取る
   const dataPend = Object.entries(recs).filter(([, r]) => isDataOnly(r) && !r["結果"] && r.race_id && (sinceStart(r) ?? 0) >= KS.CONFIG.RESULT_DELAY_MINUTES && (sinceStart(r) ?? 0) < 3 * 24 * 60);
   if (state.fetching) {
     const c = el("div", "card"); c.append(el("h3", null, `結果を取得中… ${state.fetching.done} / ${state.fetching.total}`));
@@ -920,7 +839,6 @@ function recordsFetchBar(recs) {
   return null;
 }
 
-// 集計。形の崩れた記録があっても画面は出す（集計できない記録を除いて集計し直す）
 function safeSummary(all) {
   let sm;
   try { sm = KS.computeSummary(all); } catch (e) {
@@ -929,7 +847,6 @@ function safeSummary(all) {
   return sm;
 }
 
-// 回収率のカード（券種別の表と、競馬場別・月別の内訳）
 function roiCard(b, title, rowsAll, sm) {
   const c1 = el("div", "card");
   c1.append(el("h3", null, title));
@@ -947,7 +864,6 @@ function roiCard(b, title, rowsAll, sm) {
       tb.append(tr);
     }
     c1.append(tb);
-    // 内訳：競馬場別・月別（開くと出す）
     for (const [label, keyOf] of [["競馬場別", (x) => x["競馬場"] || "?"], ["月別", (x) => { const d = String(x["日付"] || ""); return d.length >= 6 ? `${d.slice(0, 4)}/${d.slice(4, 6)}` : "?"; }]]) {
       const det = breakdownTable(label, rowsAll || [], keyOf);
       if (det) c1.append(det);
@@ -956,7 +872,6 @@ function roiCard(b, title, rowsAll, sm) {
   return c1;
 }
 
-// 推定勝率の精度（ブライアスコア）のカード
 function brierCard(sm) {
   const c2 = el("div", "card");
   c2.append(el("h3", null, "推定勝率の精度（ブライアスコア、小さいほど良い）"));
@@ -967,7 +882,6 @@ function brierCard(sm) {
     c2.append(el("p", "note", `AI − 市場 = ${br.diff >= 0 ? "+" : ""}${br.diff.toFixed(4)}（95%区間 ${br.ci[0] >= 0 ? "+" : ""}${br.ci[0].toFixed(4)}〜${br.ci[1] >= 0 ? "+" : ""}${br.ci[1].toFixed(4)}）`));
     if (br.n < KS.CONFIG.VERDICT_MIN_RACES) c2.append(el("p", "verdict", `まだ判断できません（${KS.CONFIG.VERDICT_MIN_RACES}レース未満）`));
     else c2.append(el("p", "verdict", br.ci[1] < 0 ? "✓ AI の推定勝率は、市場（単勝オッズ）より当たっています" : br.ci[0] > 0 ? "! AI の推定勝率は、市場（単勝オッズ）より外れています" : "AI と市場の差は、このレース数では区別できません"));
-    // 推定○%の馬が実際に何%勝ったか（レース数が少ないうちは意味が薄いので畳んでおく）
     const det = el("details", "breakdown"); keepOpen(det, "calib");
     det.append(el("summary", null, "キャリブレーション（推定○%の馬が実際に何%勝ったか）"));
     const tb = el("table", "rec-table"); tb.style.marginTop = "6px";
@@ -983,11 +897,9 @@ function brierCard(sm) {
   return c2;
 }
 
-// 記録の一覧（新しい順に100件）
 function recordsList(recs) {
   const list = el("div", "rec-list"); list.style.marginTop = "12px";
   const cache = readCache();
-  // 収集しただけのレースも並べる。「買い目のあるレース」に絞ることもできる（AI の回答・買った馬券・目安の買い目）
   const all = Object.entries(recs).sort((a, b) => recOrder(b[1]).localeCompare(recOrder(a[1])));
   const withBets = all.filter(([, r]) => !isDataOnly(r));
   const only = state.recFilter === "bets";
@@ -1005,7 +917,6 @@ function recordsList(recs) {
   return list;
 }
 
-// 一覧の1行（レース・買い目・収支）。押すとそのレースの結果画面を開く
 function recordItem(key, r, cache) {
   const it = el("button", "rec-item");
   it.append(el("span", "t", `${r["日付"].slice(4, 6)}/${r["日付"].slice(6)} ${r["競馬場"]} ${r["レース番号"]}R ${r["レース名"] || ""}`));
@@ -1019,7 +930,6 @@ function recordItem(key, r, cache) {
   it.append(el("span", "s", !keys.length ? (Array.isArray(r["市場買い目"]) ? "収集のみ（目安は見送り）" : "収集のみ") : keys.map(([k, lb]) => lb + desc(betsOf(k))).join(" ／ ")));
   let st;
   if (!keys.length) {
-    // 収集しただけのレース：結果が出ていれば1着の馬番を出す
     const win = r["結果"] ? Object.entries(r["結果"]["着順"] || {}).find(([, x]) => x === "1") : null;
     st = el("span", "st wait", r["結果"] ? (win ? `1着 ${win[0]}番` : "結果あり") : "結果待ち");
   }
@@ -1047,10 +957,8 @@ function recordItem(key, r, cache) {
   return it;
 }
 
-// 自動バックアップの状態と、書き出す・読み込む
 function recordsActions() {
   const act = el("div", "end-actions");
-  // 自動バックアップの状態
   {
     const b = backupInfo();
     const t = b.at ? (() => { const d = jstOf(b.at); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; })() : null;

@@ -1,12 +1,7 @@
-// scraper.js — keiba_scraper.py（PC版）の解析・整形を移植したもの。
-// アプリの WebView が各ページを開いたあとにこのファイルを注入し、KS.xxx(document) を呼ぶ。
-// PC版の解析を直したときは、ここも同じように直す（docs/development.md の「PC版と Android版の対応」参照）。
 (function (global) {
   "use strict";
 
-  // ========== 設定（PC版と同じ値） ==========
 
-  // netkeiba の競馬場コード（race_id の5〜6桁目）
   const KEIBA_CODES = {
     "門別": "30", "盛岡": "35", "水沢": "36",
     "浦和": "42", "船橋": "43", "大井": "44", "川崎": "45",
@@ -17,7 +12,6 @@
   const CODE_TO_NAME = {};
   for (const [k, v] of Object.entries(KEIBA_CODES)) CODE_TO_NAME[v] = k;
 
-  // keiba.go.jp (NAR公式) の競馬場コード — netkeiba と異なる（帯広(ばんえい)は 3、姫路は 28 を当日メニューで確認）
   const KEIBAGO_CODES = {
     "門別": "36", "盛岡": "10", "水沢": "11",
     "浦和": "18", "船橋": "19", "大井": "20", "川崎": "21",
@@ -29,39 +23,33 @@
   const NETKEIBA = "https://nar.netkeiba.com";
   const COND_MAP = { "稍": "稍重", "不": "不良", "良": "良", "重": "重", "稍重": "稍重", "不良": "不良" };
 
-  // 判断の基準・件数の上限など（PC版の同名の定数・Kotlin の Config と同じ値。tests/test_config.py で確かめる）
   const CONFIG = {
-    PAYBACK_MAX_ODDS: 1.1,     // 複勝・ワイドでオッズの下限がこれ以下の組は、当たってもほぼ元返し
-    CLV_VIEW_POINTS: 2,        // CLV：AI が市場より「高く（低く）見た」とみなす推定勝率の差（ポイント）
-    VERDICT_MIN_RACES: 30,     // 集計の判定を出す最少レース数
-    DAY_RESULTS_MAX: 6,        // 当日の傾向に使う、このレースより前のレース数
-    // 以下は Android版だけ
-    CALC_FAR_POINTS: 0.03,     // AI の見積もりと勝率から計算した的中率がこれ以上…
-    CALC_FAR_RATIO: 0.3,       // …かつ計算値のこの割合以上ずれたら知らせる
-    RECORDS_MAX: 500,          // 端末に残す記録（AI の回答か買った馬券のあるもの）
-    DATA_RECORDS_MAX: 300,     // 端末に残すデータだけの記録
-    PRECHECK_MINUTES: 5,       // 締切前のオッズの確認（発走の何分前）
-    RESULT_DELAY_MINUTES: 15,  // 結果の自動取得（発走の何分後）
-    BACKUP_DAYS: 7,            // 自動バックアップの間隔
-    BACKUP_KEEP: 3,            // 自動バックアップを残す件数
-    TEXT_ZOOM_MIN: 85,         // 文字の大きさ（端末の設定に合わせる範囲、%）
+    PAYBACK_MAX_ODDS: 1.1,
+    CLV_VIEW_POINTS: 2,
+    VERDICT_MIN_RACES: 30,
+    DAY_RESULTS_MAX: 6,
+    CALC_FAR_POINTS: 0.03,
+    CALC_FAR_RATIO: 0.3,
+    RECORDS_MAX: 500,
+    DATA_RECORDS_MAX: 300,
+    PRECHECK_MINUTES: 5,
+    RESULT_DELAY_MINUTES: 15,
+    BACKUP_DAYS: 7,
+    BACKUP_KEEP: 3,
+    TEXT_ZOOM_MIN: 85,
     TEXT_ZOOM_MAX: 115,
-    SENT_HOURS: 3,             // AI へ送ってから、クリップボードの回答を探す時間
-    MARKET_EV_MIN: 1.05,       // AI なしの目安：選ぶ期待値（市場計算の的中率 × オッズの下限）の下限
-    MARKET_PROB_MIN: 0.05,     // AI なしの目安：選ぶ的中率の下限（低い確率ほど計算が当てにならないため）
-    HARVILLE_L2: 0.81,         // AI なしの目安：2着・3着の確率の補正（Benter 1994 の値。1 なら補正なし）
+    SENT_HOURS: 3,
+    MARKET_EV_MIN: 1.05,
+    MARKET_PROB_MIN: 0.05,
+    HARVILLE_L2: 0.81,
     HARVILLE_L3: 0.65,
   };
 
-  // 買い目の条件の既定値（PC版の BUDGET・MAX_BETS・EV_MIN と同じ）。アプリでは設定画面で変えられる
   const EV_MIN = 1.2;
-  // mode: "ev"=期待値重視 / "hit"=的中重視 / "both"=両方。hit_min（%）・hit_ev_min は的中重視の条件（PC版の BET_MODE・HIT_MIN・HIT_EV_MIN）
   const DEFAULT_SETTINGS = { budget: 1000, max_bets: 3, ev_min: EV_MIN, mode: "both", hit_min: 30, hit_ev_min: 0.9 };
 
   // ===== 自動生成ここから：tools/sync_prompt.py が keiba_scraper.py の PROMPT_TEXT・MODE_TEXT から書く。直接直さない =====
-  // AI への指示文（{GOAL} などは買い方ごとの文、{BUDGET} などは予想の条件に置き換える）
   const PROMPT_TEXT = "\n【AIへの指示】\n上記データだけを使って、このレースの買い目を決めてください。\n\n■ 目的と制約\n{GOAL}\n・データにない情報（騎手のコース実績、調教、血統、ニュースなど）は使わないでください。\n・「データの欠損」にある項目は推測で補わず、その分だけ評価を市場評価に寄せてください。\n・券種は単勝・複勝・ワイド・三連複だけを使ってください（オッズを渡しているのはこの4つだけです）。ワイド・三連複は、表にある人気上位10組の中からだけ選んでください（それ以外はオッズ不明のため）。\n・オッズが「--」の馬の単勝・複勝と、オッズを取得できなかった券種は選ばないでください。\n・複勝・ワイドで、オッズの幅の下限が{PAYBACK_MAX_ODDS}倍以下の組は選ばないでください（当たっても払戻がほぼ元返しで、回収にならないため）。\n・単勝が発売前の予想オッズ（「データの欠損」に書いてあります）のときは、期待値は参考値として計算し、その旨を【前提】に書いてください。\n\n■ 手順\n1. 市場評価：出馬表の「市場勝率」（単勝オッズからスクリプトで計算済み）をそのまま使い、再計算しない。「--」の馬は単勝オッズがないため計算から外れている。\n2. 展開：脚質と過去の通過順から、逃げ・先行になりそうな馬とペース（速い/普通/遅い）を判断する。「当日の傾向」があれば、逃げ・先行の残りやすさや内外の有利不利の参考にする（レース数が少ないときは強く頼らない）。\n3. 各馬の評価：次の観点で、市場評価より上か下かを判断する。\n   ・人気と着順：過去走で人気より上の着順に来ているか（人気以上に走る馬か、人気を裏切る馬か）\n   ・負け幅：着順より「差」を重視する。頭数が少ないレースの着順は割り引いて見る\n   ・条件適性：今回と同じ馬場種別・近い距離（±200m）での着順、「成績」の左・右・場・距\n   ・クラス：過去走のクラスと今回のクラスを比べ、昇級・降級を判断する。中央(J)のレースは別物として扱う\n   ・近走の推移：直近3走の着順・差・上がりが良化しているか悪化しているか\n   ・タイム：同じ競馬場・同じ距離・近い馬場状態のレース同士でだけ比べる（条件が違うタイムは比べない）\n   ・前走間隔：中1週以内や3か月以上は割り引いて考える\n   ・騎手：乗り替わりの有無と騎手コンビ成績\n   ・斤量差・馬体重の増減（好走時の体重と比べる）、展開との相性\n4. 推定確率：全頭に推定勝率と推定複勝率を付ける。推定勝率は合計100%、推定複勝率は合計300%（出走7頭以下は複勝が2着までなので200%）にそろえる。市場勝率から大きく動かす馬には、データ上の根拠を必ず示す。根拠が弱いときは市場勝率に近い値にする。複勝・ワイド・三連複の推定的中率は、自分の推定勝率・推定複勝率と矛盾しないように付ける（表の「市場計算」は、市場勝率から同じ考え方で計算した目安）。\n{BET_STEP}\n\n■ 出力フォーマット（この順で出力）\n1. 【前提】出走頭数、欠損データ、市場勝率が「--」の馬\n2. 【展開予想】逃げ・先行候補とペースを2〜3行で\n3. 【全頭評価】表形式：馬番｜馬名｜市場勝率｜推定勝率｜推定複勝率｜根拠（データを引用して1行）\n{BET_OUTPUT}\n5. 【総評】50字以内\n6. 【記録用】最後に次の形式のブロックを1つのコードブロックにまとめて出力する（ブロックを分けない）。#PRED は見送りのときも全頭分出す。{BLOCK_NOTE}買い目の列はこの4列だけ（使用オッズ・期待値は入れない）。金額は100円単位で、桁区切りのカンマを付けない。数値は%の数字だけ（%記号は付けない）。以下は書式の例。\n#PRED\n馬番,推定勝率,推定複勝率\n1,12.5,35.0\n{BET_BLOCK}\n";
-  // 買い方ごとの指示文の部品
   const MODE_TEXT = {
     "ev": {
       "GOAL": "・目的は回収率（期待値）の最大化です。的中率の高さは目的ではありません。\n・予算は{BUDGET}円、最大{MAX_BETS}点、各100円単位。期待値が{EV_MIN}以上の買い目がなければ「見送り」と答えてください。",
@@ -87,10 +75,7 @@
   };
   // ===== 自動生成ここまで =====
 
-  // ========== 文字列ユーティリティ ==========
 
-  // Python の f"{x:.{d}f}" と同じ文字列にする。toFixed はちょうど半分（6.25 など）を切り上げるが、
-  // Python は偶数のほうへ丸める（6.2）。2進で正確に半分のときだけ偶数丸めにする
   function pyFixed(x, d) {
     const s = Math.abs(x).toFixed(20);
     const dot = s.indexOf(".");
@@ -103,11 +88,10 @@
     return x.toFixed(d);
   }
 
-  // BeautifulSoup の get_text(sep, strip=True) と同じ：テキストノードを前後空白を除いて sep でつなぐ
   function gt(el, sep) {
     if (!el) return "";
     const doc = el.ownerDocument || el;
-    const walker = doc.createTreeWalker(el, 4 /* NodeFilter.SHOW_TEXT */);
+    const walker = doc.createTreeWalker(el, 4 );
     const parts = [];
     let n;
     while ((n = walker.nextNode())) {
@@ -117,22 +101,18 @@
     return parts.join(sep || "");
   }
 
-  // BeautifulSoup の get_text()（前後空白を除かない）
   function raw(el) {
     return el ? el.textContent : "";
   }
 
-  // 全角文字を2、半角文字を1とした表示幅（Python の east_asian_width が F/W/A の文字を2とするのに近づける）
   function charWidth(c) {
     const cp = c.codePointAt(0);
     if (cp < 0x80) return 1;
-    if ((cp >= 0xff61 && cp <= 0xff9f)) return 1; // 半角カナ
+    if ((cp >= 0xff61 && cp <= 0xff9f)) return 1;
     if (cp >= 0x1100) return 2;
-    // ラテン補助・記号などの曖昧幅（A）は2として扱う（PC版と同じ）
     if (cp >= 0xa1) return AMBIGUOUS.has(cp) ? 2 : 1;
     return 1;
   }
-  // 0x00A1〜0x10FF の曖昧幅のうち出力に出うる主なもの
   const AMBIGUOUS = new Set([0xa1, 0xa4, 0xa7, 0xa8, 0xaa, 0xad, 0xae, 0xb0, 0xb1, 0xb2, 0xb3, 0xb4, 0xb6, 0xb7,
     0xb8, 0xb9, 0xba, 0xbc, 0xbd, 0xbe, 0xbf, 0xc6, 0xd0, 0xd7, 0xd8, 0xde, 0xdf, 0xe0, 0xe1, 0xe6, 0xe8, 0xe9,
     0xea, 0xec, 0xed, 0xf0, 0xf2, 0xf3, 0xf7, 0xf8, 0xf9, 0xfa, 0xfc, 0xfe]);
@@ -153,7 +133,6 @@
     return [...el.classList].some((c) => re.test(c));
   }
 
-  // 日本時間の「今」（getHours などで日本時間が読めるようにずらした Date。端末が海外の時間帯でもずれない）
   function jstNow() { return new Date(Date.now() + (540 + new Date().getTimezoneOffset()) * 60000); }
 
   function nowStamp() {
@@ -162,7 +141,6 @@
     return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}`;
   }
 
-  // ========== 開催一覧 ==========
 
   function parseRaceList(doc) {
     const venues = [];
@@ -190,7 +168,6 @@
       const code = races[0].race_id.slice(4, 6);
       let name = CODE_TO_NAME[code];
       if (!name) {
-        // 未登録の競馬場は見出しから名前を取る（"9回 盛岡 4日目" → "盛岡"）
         const title = dl.querySelector(".RaceList_DataTitle");
         const rawTitle = title ? gt(title, " ") : code;
         name = rawTitle.replace(/\d+回|\d+日目/g, "").trim() || code;
@@ -201,7 +178,6 @@
   }
 
 
-  // ========== 出馬表 ==========
 
   function parseShutuba(doc) {
     const rows = doc.querySelectorAll("table.ShutubaTable tr.HorseList");
@@ -357,7 +333,6 @@
     return rec;
   }
 
-  // ========== レース基本情報 ==========
 
   function parseRaceInfo(doc) {
     const info = { "レース名": "", "発走": "", "距離": "不明", "馬場種別": "不明",
@@ -393,7 +368,6 @@
     return info;
   }
 
-  // ========== keiba.go.jp 馬柱 ==========
 
   function keibagoUrl(keibajo, raceDate, raceNo) {
     const code = KEIBAGO_CODES[keibajo];
@@ -448,7 +422,6 @@
     }
 
     for (const td of directChildren(r1, "TD")) {
-      // ばんえいは斤量が "730"（kg・小数なし）
       const m = gt(td, " ").match(/^[^\d\s]*\s*(?:\d{2}\.\d|\d{3})\s+(\d+-\d+-\d+-\d+)$/);
       if (m) {
         data["コンビ"] = m[1];
@@ -464,7 +437,6 @@
       if (!rec) continue;
       rec["クラス"] = gt(cols[1][k]);
 
-      // ばんえいは "3人 1035 中原蓮 690"（馬体重4桁・斤量3桁）
       const m = gt(cols[2][k], " ").match(/(\d+)人\s+(\d{3,4})?\s*(\S+)?\s+(\d{2}\.\d|\d{3})(?!\d)/);
       if (m) {
         rec["人気"] = m[1];
@@ -478,7 +450,6 @@
       rec["タイム"] = m1 ? m1[0] : "";
       const m2 = t.match(/\b\d{1,2}(?:-\d{1,2}){1,3}\b/);
       rec["通過"] = m2 ? m2[0] : "";
-      // 上がりはタイムを除いた残りから読む（ばんえいは上がりが無い）
       const m3 = t.replace(/\d:\d{2}\.\d/g, "").match(/(\d{2}\.\d)\s*$/);
       rec["上がり"] = m3 ? m3[1] : "";
 
@@ -502,7 +473,6 @@
     else rec = { "着順": rankText };
 
     const text = gt(ri, " ");
-    // ばんえいは馬場が水分（"1.1"）。"水分1.1%" にする
     const mDate = text.match(/(\d{2})\.(\d{2})\.(\d{2})\s+(良|稍重|稍|重|不良|不|\d{1,2}\.\d)\s+(\d+)頭/);
     if (!mDate) return null;
     rec["日付"] = `20${mDate[1]}/${mDate[2]}/${mDate[3]}`;
@@ -521,7 +491,6 @@
     return rec;
   }
 
-  // ========== オッズ ==========
 
   function rowHorseNo(tr) {
     const chk = tr.querySelector("input.HorseCheck_Select, input[type=checkbox]");
@@ -534,14 +503,12 @@
     return null;
   }
 
-  // オッズのセルの文字を整える（PC版の fmt_odds と同じ）。単勝 "16.2"、複勝 "2.0 - 4.8"、数字が無ければ "--"
   function fmtOdds(text, place) {
     const nums = String(text).replace(/,/g, "").match(/\d+\.\d+/g);
     if (!nums) return "--";
     return place && nums.length >= 2 ? `${nums[0]} - ${nums[1]}` : nums[0];
   }
 
-  // 表は見出しで見分け、見分けられなければ1つ目を単勝・2つ目を複勝とする（PC版の parse_tan_fuku と同じ）
   function parseTanFuku(doc) {
     const tables = [...doc.querySelectorAll("table.RaceOdds_HorseList_Table")];
     const kinds = tables.map((t) => tableKind(doc, t));
@@ -559,7 +526,6 @@
     };
     const tan = parseTable(tanT, false);
     const fuku = parseTable(fukuT, true);
-    // 発売前は単勝の表が netkeiba の「予想オッズ」（実際の投票ではない）になり、複勝の表は無い（PC版の _is_predicted）
     const firstRow = tanT && tanT.querySelector("tr");
     const predicted = tables.length === 1 && !!firstRow && rawSep(firstRow).includes("予想");
     const out = {};
@@ -570,7 +536,6 @@
     return out;
   }
 
-  // 組み合わせオッズを all（{組み合わせ: {...}}）に足し込む
   function extractCombos(doc, all) {
     for (const td of doc.querySelectorAll("td.Odds[cart-item]")) {
       const m = (td.getAttribute("cart-item") || "").match(/_c0_(.+)$/);
@@ -597,7 +562,6 @@
       .map((c) => ({ "組み合わせ": c["組み合わせ"], "オッズ": c["オッズ表示"] }));
   }
 
-  // 三連複の軸馬の選択肢のうち、まだ表示していないもの（表示中・取消・除外の馬は除く）。PC版の axis_values と同じ
   function axisValues(doc) {
     const sel = doc.querySelector("#list_select_horse");
     if (!sel) return [];
@@ -608,14 +572,11 @@
       .map((o) => o.getAttribute("value"));
   }
 
-  // 人気順の表を見分けるための券種名（PC版の _BET_LABELS と同じ）
   const BET_LABELS = { "3連複": "3連複", "三連複": "3連複", "3連単": "3連単", "三連単": "3連単",
     "馬単": "馬単", "馬連": "馬連", "ワイド": "ワイド", "単勝": "単勝", "複勝": "複勝", "枠連": "枠連", "枠単": "枠単" };
 
-  // 単勝・複勝の両方の表にオッズの数字が入ったか（PC版の _TANFUKU_READY_JS と同じ）
   function tanfukuReady(doc) {
     const t = [...doc.querySelectorAll("table.RaceOdds_HorseList_Table")];
-    // 発売前は予想オッズの表が1つだけ（複勝の表は出てこないので待たない）
     const head = t.length === 1 && t[0].querySelector("tr");
     if (head && head.innerText.includes("予想")) return [...t[0].querySelectorAll("td.Odds")].some((e) => /\d+\.\d/.test(e.innerText));
     if (t.length < 2) return false;
@@ -624,7 +585,6 @@
     return a > 0 && b >= a;
   }
 
-  // 表の直前の文字（最大40個の文字列）と表の1行目から、どの券種の表かを決める（PC版の _table_kind と同じ）
   function tableKind(doc, table) {
     const walker = doc.createTreeWalker(doc.body || doc, 4);
     const prev = [];
@@ -645,7 +605,6 @@
     return best;
   }
 
-  // テキストノードを半角空白でつなぐ（BeautifulSoup の get_text(" ") と同じ）
   function rawSep(el) {
     const doc = el.ownerDocument || el;
     const walker = doc.createTreeWalker(el, 4);
@@ -655,7 +614,6 @@
     return parts.join(" ");
   }
 
-  // 上位人気一覧（type=b0）から三連複の人気上位を読む（PC版の parse_ninki_sanren と同じ）
   function parseNinkiSanren(doc) {
     let out = [];
     for (const table of doc.querySelectorAll("table")) {
@@ -681,20 +639,17 @@
     return out.slice(0, 10);
   }
 
-  // オッズ表の中身を1本の文字列にする（切替前後の比較用。PC版の _COMBO_SIG_JS と同じ）
   function comboSignature(doc) {
     return [...doc.querySelectorAll("td.Odds[cart-item]")]
       .map((e) => e.getAttribute("cart-item") + ":" + e.innerText).join("|");
   }
 
-  // 表の中身が before から変わり、オッズの数字が入っていれば true（PC版の _COMBO_CHANGED_JS と同じ）
   function comboChanged(doc, before) {
     const cells = [...doc.querySelectorAll("td.Odds[cart-item]")];
     const sig = cells.map((e) => e.getAttribute("cart-item") + ":" + e.innerText).join("|");
     return cells.length > 0 && sig !== before && cells.some((e) => /\d+\.\d/.test(e.innerText));
   }
 
-  // 三連複の軸を切り替える（select の値を変えて change を発火する）
   function selectAxis(doc, value) {
     const sel = doc.querySelector("#list_select_horse");
     if (!sel) return false;
@@ -703,7 +658,6 @@
     return true;
   }
 
-  // ========== データマージ・計算 ==========
 
   function mergeData(horses, tanFuku) {
     for (const h of horses) {
@@ -718,13 +672,11 @@
   }
 
   function parseYmd(s, fmt) {
-    // fmt: "YYYYMMDD" or "YYYY/MM/DD"
     const m = fmt === "YYYYMMDD" ? String(s).match(/^(\d{4})(\d{2})(\d{2})$/) : String(s).match(/^(\d{4})\/(\d{2})\/(\d{2})$/);
     if (!m) return null;
     return Date.UTC(+m[1], +m[2] - 1, +m[3]);
   }
 
-  // 騎手名の前に付く記号と、表記の揺れやすい字（PC版の norm_jockey）
   const JOCKEY_MARKS = "★☆▲△◇◆□■○●▼▽※＊*";
   const KANJI_VARIANTS = { "齋": "斉", "齊": "斉", "斎": "斉", "邊": "辺", "邉": "辺", "髙": "高", "﨑": "崎",
     "濱": "浜", "澤": "沢", "櫻": "桜", "廣": "広", "國": "国", "嶋": "島", "德": "徳",
@@ -735,7 +687,6 @@
     while (i < t.length && JOCKEY_MARKS.includes(t[i])) i++;
     return [...t.slice(i)].map((c) => KANJI_VARIANTS[c] || c).join("");
   }
-  // 実際に走った直近のレース（取止・取消・除外は飛ばす。PC版の _last_run）
   function lastRun(past) {
     return past.find((r) => !["取止", "取消", "除外"].includes(String(r["着順"] || ""))) || null;
   }
@@ -764,7 +715,6 @@
     }
   }
 
-  // 市場勝率(%)を h["市場勝率"] に入れ、単勝の払戻率の目安を返す（全頭そろわなければ null）
   function addMarketProb(horses) {
     const inv = {}, order = [];
     for (const h of horses) {
@@ -772,7 +722,6 @@
       const o = Number(h["単勝"]);
       if (h["単勝"] && !isNaN(o) && o > 0) { if (!(h["馬番"] in inv)) order.push(h["馬番"]); inv[h["馬番"]] = 1 / o; }
     }
-    // 足す順で小数の最後の桁が変わるので、PC版と同じく出馬表の順に足す
     const total = order.reduce((s, k) => s + inv[k], 0);
     for (const h of horses) {
       h["市場勝率"] = total && h["馬番"] in inv ? inv[h["馬番"]] / total * 100 : null;
@@ -806,10 +755,7 @@
     return warnings;
   }
 
-  // ========== AI貼り付け用テキスト整形 ==========
 
-  // オッズの偏りの注記（PC版の odds_notes と同じ）。単勝の人気が4番手以下なのに、複勝の下限が人気上位のどの馬よりも低く、
-  // かつ2.0倍以下の馬（複勝に大口の投票が入っている可能性）
   function oddsNotes(horses) {
     const rows = [];
     for (const h of horses) {
@@ -818,7 +764,6 @@
       const fuku = String(h["複勝"] ?? "").match(/\d+\.\d+/g);
       if (tan && fuku) rows.push([h, tan[0], fuku[0]]);
     }
-    // 単勝の低い順（人気順）。同じ値は元の順（Python の sort と同じく安定）
     rows.sort((a, b) => parseFloat(a[1]) - parseFloat(b[1]));
     const notes = [];
     rows.forEach(([h, tan, fuku], i) => {
@@ -833,8 +778,6 @@
     return notes;
   }
 
-  // ===== オッズの動き（アプリ版だけ。同じレースを取り直したとき、前回の収集と比べる） =====
-  // prev・cur は buildWithInfo の info。単勝が10%以上動いた馬・取消・騎手変更・馬体重の発表を拾う
   function diffRaces(prev, cur) {
     const items = [];
     const prevBy = {};
@@ -846,7 +789,6 @@
       if (h.cancel && !p.cancel) ch.push({ kind: "cancel", text: "取消" });
       if (!h.cancel) {
         const a = parseFloat(p.odds), b = parseFloat(h.odds);
-        // 0.1倍単位のオッズなので10分の1の整数で比べる（3.0→3.3 のちょうど10%も拾う）
         if (a > 0 && b > 0 && Math.abs(Math.round(b * 10) - Math.round(a * 10)) * 10 >= Math.round(a * 10)) ch.push({ kind: "odds", from: p.odds, to: h.odds, down: b < a, text: `単勝 ${p.odds}→${h.odds}${b < a ? "↓" : "↑"}` });
         if (p.jockey && h.jockey && p.jockey !== h.jockey) ch.push({ kind: "jockey", text: `騎手 ${p.jockey}→${h.jockey}` });
         if ((!p.weight || p.weight === "未発表") && h.weight && h.weight !== "未発表") ch.push({ kind: "weight", text: `馬体重 ${h.weight}` });
@@ -856,7 +798,6 @@
     return items;
   }
 
-  // オッズの動きを AI へ送るテキストの一節にする（prevAt は前回の収集時刻 "HH:MM"）
   function formatDiff(items, prevAt) {
     const lines = [`【前回の収集（${prevAt}）からの変化】`, "凡例: 単勝の↓は下がった（売れて人気が上がった）、↑は上がった。単勝は10%以上動いた馬だけ"];
     if (!items.length) lines.push("・大きな変化なし");
@@ -864,19 +805,15 @@
     return lines.join("\n");
   }
 
-  // 期待値の下限の表示（PC版の fmt_ev と同じ：1.2 / 1.25 / 1.0）
   function fmtEv(v) { const s = pyFixed(Number(v), 2); return s.endsWith("0") ? s.slice(0, -1) : s; }
 
-  // AI への指示文（PC版の prompt_text と同じ）
 
 
-  // 的中率の下限の表示（PC版の fmt_pct）
   function fmtPct(v) { return Number.isInteger(+v) ? String(+v) : pyFixed(+v, 1); }
 
   function promptText(settings) {
     const st = Object.assign({}, DEFAULT_SETTINGS, settings || {});
     const parts = MODE_TEXT[st.mode] || MODE_TEXT.ev;
-    // アプリの設定画面で書き換えた指示文があれば、それを使う（{GOAL} などの部品と {BUDGET} などの値は同じく置き換える）
     let t = st.template || PROMPT_TEXT;
     for (const k of ["GOAL", "BET_STEP", "BET_OUTPUT", "BLOCK_NOTE", "BET_BLOCK"]) t = t.split("{" + k + "}").join(parts[k]);
     return t.split("{BUDGET}").join(String(st.budget)).split("{MAX_BETS}").join(String(st.max_bets))
@@ -885,27 +822,21 @@
       .trim().split("\n").map((l) => l.replace(/\s+$/, "")).join("\n");
   }
 
-  // ========== 予想の記録と答え合わせ（PC版の record / verify と同じ形式・同じ計算） ==========
 
-  // 全角数字を半角に（Python の \d・int() は全角数字も読むので、それに合わせる）
   const toHalf = (t) => String(t).replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
 
-  // '12.5' '12.5%' '1,000円' などを数にする。読めなければ null（PC版の _num）
   function num(text) {
-    // 全角の数字・小数点・符号も読む（PC版の _ZEN_DIGITS）
     const t = toHalf(text).replace(/．/g, ".").replace(/－/g, "-").replace(/＋/g, "+").replace(/[%％円,，\s]/g, "");
     if (t === "" || !/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(t)) return null;
     const v = parseFloat(t);
     return Number.isFinite(v) ? v : null;
   }
 
-  // 券種名をそろえる（三連複→3連複 など。PC版の normalize_bet_type）
   function normalizeBetType(name) {
     const t = String(name).replace(/\s/g, "").replace(/三/g, "3").replace(/３/g, "3");
     return { "3複": "3連複", "3単": "3連単" }[t] || t;
   }
 
-  // 券種ごとの [組み合わせの頭数, 着順の順序を区別するか]（PC版の BET_SPECS）
   const BET_SPECS = {
     "単勝": [1, false], "複勝": [1, false],
     "枠連": [2, false], "馬連": [2, false], "ワイド": [2, false],
@@ -913,14 +844,12 @@
     "3連複": [3, false], "3連単": [3, true],
   };
 
-  // 組み合わせを照合用の文字列にする（順序を区別しない券種は昇順。PC版の combo_key）
   function comboKey(betType, numbers) {
     let nums = numbers.map((n) => String(parseInt(toHalf(n), 10)));
     if (!(BET_SPECS[betType] || [0, false])[1]) nums = nums.slice().sort((a, b) => +a - +b);
     return nums.join("-");
   }
 
-  // 指示文の書式例の記録用ブロック（推定的中率の列が無かった頃の例も。PC版の _EXAMPLE_BLOCKS）
   const EX_PRED = { "1": { "勝率": 12.5, "複勝率": 35 } };
   const EX_EV = [{ "券種": "ワイド", "組み合わせ": "3-7", "金額": 500, "的中率": 18.5 }];
   const EX_HIT = [{ "券種": "複勝", "組み合わせ": "3", "金額": 500, "的中率": 62 }];
@@ -931,18 +860,15 @@
     JSON.stringify({ "予想": { "1": { "勝率": 12.5, "複勝率": 35 } }, "買い目": [{ "券種": "ワイド", "組み合わせ": "3-7", "金額": 500 }] }),
   ];
 
-  // 前後の空白（BOM などを含む）を除く（PC版の _trim と同じ文字）
   const trimAll = (t) => String(t).replace(/^[\s\x1c-\x1f\x85]+|[\s\x1c-\x1f\x85]+$/g, "");
   const halfNum = (t) => toHalf(t).replace(/．/g, ".").replace(/－/g, "-").replace(/＋/g, "+");
   const amountOk = (v) => v !== null && v >= 100 && v % 100 === 0;
-  // 「1」「000」のように桁区切りで分かれた金額を1つの数に（区切りが正しくなければ null。PC版の _grouped）
   function grouped(parts) {
     if (parts.length === 1) return num(parts[0]);
     if (/^\d{1,3}$/.test(parts[0]) && parts.slice(1).every((x) => /^\d{3}$/.test(x))) return num(parts.join(""));
     return null;
   }
 
-  // #BET の3列目以降を [金額, 推定的中率%] にする（PC版の _amount_and_prob と同じ手順）
   function amountAndProb(rest) {
     const parts = halfNum(rest).split(/[,，\t]/).map(trimAll);
     const probOk = (v) => v !== null && v > 0 && v <= 100;
@@ -957,13 +883,11 @@
     return [num(parts[0]), null];
   }
 
-  // 記録用ブロックの見出し行なら "PRED"・"BET"・"HIT"（PC版の _block_header）
   function blockHeader(ln) {
     const m = /^#(PRED|BET|HIT)(?![A-Za-z0-9_])/i.exec(ln);
     return m ? m[1].toUpperCase() : null;
   }
 
-  // AI の回答から #PRED・#BET・#HIT を読む。#PRED が無ければ null（PC版の parse_ai_block）
   function parseAiBlock(text) {
     const lines = String(text).replace(/\r/g, "").split("\n").map(trimAll);
     const heads = lines.map(blockHeader);
@@ -974,7 +898,7 @@
     for (let i = start; i < lines.length; i++) {
       const ln = lines[i], head = heads[i];
       if (head) { section = head; hasHit = hasHit || head === "HIT"; continue; }
-      if (ln.startsWith("```")) { section = null; continue; }  // コードブロックの終わり。次の見出しまで読まない
+      if (ln.startsWith("```")) { section = null; continue; }
       if (!ln) continue;
       if (section === "PRED") {
         const cells = ln.split(/[,，\t]/).map(trimAll);
@@ -983,14 +907,12 @@
           if (win !== null && place !== null) pred[String(parseInt(toHalf(cells[0]), 10))] = { "勝率": win, "複勝率": place };
         }
       } else if (section === "BET" || section === "HIT") {
-        // 金額の「1,000」の桁区切りで切れないよう、区切りは最初の2つだけで分ける（PC版の maxsplit=2）
         const m = /^([^,，\t]*)[,，\t]([^,，\t]*)[,，\t]([\s\S]*)$/.exec(ln);
         if (!m) continue;
         const cells = [m[1], m[2], m[3]].map(trimAll);
         const betType = normalizeBetType(cells[0]);
         const nums = toHalf(cells[1]).match(/[0-9]+/g) || [];
         const [amount, prob] = amountAndProb(cells[2]);
-        // 馬番の数が券種と合わない行や、100円未満の金額は読まない
         if (betType in BET_SPECS && nums.length === BET_SPECS[betType][0] && amount !== null && Math.trunc(amount) >= 100) {
           const bet = { "券種": betType, "組み合わせ": comboKey(betType, nums), "金額": Math.trunc(amount) };
           if (prob !== null) bet["的中率"] = prob;
@@ -999,25 +921,18 @@
       }
     }
     if (!Object.keys(pred).length) return null;
-    // 買い目は期待値重視（#BET）、的中買い目は的中重視（#HIT。ブロックがあるときだけ）
     const block = { "予想": pred, "買い目": bets };
     if (hasHit) block["的中買い目"] = hitBets;
-    // 指示文の書式例そのもの（AI の回答に記録用ブロックが無く、指示文ごとコピーしたとき）は記録しない
     if (EXAMPLE_BLOCKS.includes(JSON.stringify(block))) return null;
     return block;
   }
 
-  // netkeiba の race_id（年4桁＋競馬場コード2桁＋月日4桁＋レース番号2桁）
   function raceIdOf(date, venue, no) {
     const code = KEIBA_CODES[venue];
     return code ? `${date.slice(0, 4)}${code}${date.slice(4, 8)}${String(no).padStart(2, "0")}` : null;
   }
 
-  // 収集の結果から記録を作る（PC版の new_record と同じ形。AI の回答と結果はあとで入る）
-  // 記録の形式の版（docs/record-format.md。上げたら migrateRecord に直し方を足す）
   const RECORD_SCHEMA = 2;
-  // 古い形式の記録を今の形式に直す（PC版の migrate_record と同じ）。オブジェクトでなければ null。
-  // 版1（schema なし）→ 版2：AI・結果・馬の項目を必ず持たせ、レース番号を数にする
   function migrateRecord(r) {
     if (!r || typeof r !== "object" || Array.isArray(r)) return null;
     const out = Object.assign({}, r);
@@ -1047,7 +962,6 @@
     };
   }
 
-  // 結果ページの着順表と払戻表が描画されたか（PC版の _RESULT_READY_JS と同じ）
   function resultReady(doc) {
     const hasOrder = [...doc.querySelectorAll("table")].some(
       (t) => t.innerText.includes("着順") && t.innerText.includes("馬番") && t.querySelectorAll("td").length > 10);
@@ -1055,7 +969,6 @@
     return hasOrder && hasPay;
   }
 
-  // コーナー通過順位の文字から {馬番: 何番手}（PC版の parse_corner）。かっこの中は同じ番手
   function parseCorner(text) {
     const pos = {};
     let ahead = 0;
@@ -1067,8 +980,6 @@
     return pos;
   }
 
-  // 結果ページから着順と払戻を読む（PC版の parse_result）。
-  // 確定単勝は締切オッズとの比較（CLV）に、枠・人気・4角・条件は当日の傾向に使う
   function parseResult(doc) {
     const order = {}, notes = [];
     const odds = {}, waku = {}, ninki = {};
@@ -1116,7 +1027,6 @@
       const table = payouts[betType] || (payouts[betType] = {});
       combos.forEach((c, i) => { table[comboKey(betType, c)] = pays[i]; });
     }
-    // 4コーナーの通過順（無ければいちばん後ろのコーナー）
     const corners = [];
     for (const tr of doc.querySelectorAll("table.Corner_Num tr")) {
       const th = tr.querySelector("th"), td = tr.querySelector("td");
@@ -1137,20 +1047,16 @@
       "4角": parseCorner(cornerText), "条件": cond.join(" ") };
   }
 
-  // 確定した結果か（1頭でも着順の数字があり、単勝の払戻が読めた）
   function resultFinished(res) {
     return !!res && Object.values(res["着順"]).some((v) => /^\d+$/.test(v)) && "単勝" in res["払戻"];
   }
 
-  // 買い目ごとの払戻（払戻の表に無い券種があれば null。取消馬を含む買い目は返還。PC版の settle_bets）
   function settleBets(record, key) {
     const res = record["結果"], ai = record["AI"] || {};
     const scratched = new Set(Object.entries(res["着順"]).filter(([, r]) => r === "取消" || r === "除外").map(([n]) => n));
     const rows = [];
-    // key="購入" は自分で実際に買った馬券（AI の回答とは別に記録する。PC版と同じ）
     for (const b of (key === "購入" || key === "市場買い目" ? record[key] : ai[key || "買い目"]) || []) {
       let ret, status;
-      // 枠連・枠単の組み合わせは枠番なので、取消の馬番とは照らさない
       if (!b["券種"].startsWith("枠") && b["組み合わせ"].split("-").some((n) => scratched.has(n))) { ret = b["金額"]; status = "返還"; }
       else if (!(b["券種"] in res["払戻"])) return null;
       else {
@@ -1163,7 +1069,6 @@
     return rows;
   }
 
-  // 馬ごとの [市場, AI勝率, AI複勝率, 1着か, 複勝圏か]（取消を除き合計1にそろえ直す。PC版の horse_rows）
   function horseRows(record) {
     const res = record["結果"], pred = record["AI"]["予想"];
     const runners = Object.entries(res["着順"]).filter(([, r]) => r !== "取消" && r !== "除外").map(([n]) => n);
@@ -1175,7 +1080,7 @@
       rows.push({ "馬番": no, "市場": m / 100, "AI勝率": a["勝率"] / 100, "AI複勝率": a["複勝率"] / 100, "着順": res["着順"][no] });
     }
     const sm = rows.reduce((t, r) => t + r["市場"], 0), sa = rows.reduce((t, r) => t + r["AI勝率"], 0);
-    if (!(sm > 0) || !(sa > 0)) return [];  // AI の推定勝率がすべて0などで、そろえ直せない
+    if (!(sm > 0) || !(sa > 0)) return [];
     const placeN = runners.length >= 8 ? 3 : 2;
     for (const r of rows) {
       r["市場"] /= sm; r["AI勝率"] /= sa;
@@ -1185,8 +1090,6 @@
     return rows;
   }
 
-  // Python の random.Random(seed).randrange と同じ乱数（ブートストラップの区間を PC版とそろえるため）
-  // Python の random.Random(seed) と同じ乱数列を出す（MT19937 と randrange）
   function PyRandom(seed) {
     const N = 624, M = 397;
     const mt = new Uint32Array(N); let mti = N + 1;
@@ -1238,14 +1141,13 @@
       y ^= y >>> 18;
       return y >>> 0;
     };
-    // 整数の seed は 32ビットずつに分けて init_by_array に渡す（0 は [0]）
     let s = Math.abs(seed), key = [];
     do { key.push(s % 0x100000000); s = Math.floor(s / 0x100000000); } while (s > 0);
     initByArray(key);
     const getrandbits = (k) => genrand() >>> (32 - k);
     return {
       randrange(n) {
-        const k = Math.floor(Math.log2(n)) + 1;  // n.bit_length()
+        const k = Math.floor(Math.log2(n)) + 1;
         let r = getrandbits(k);
         while (r >= n) r = getrandbits(k);
         return r;
@@ -1253,7 +1155,6 @@
     };
   }
 
-  // レース単位で復元抽出して統計量の95%区間を返す（PC版の bootstrap_ci）
   function bootstrapCi(valuesFn, n, b = 2000, seed = 0) {
     const rng = PyRandom(seed);
     const stats = [];
@@ -1267,12 +1168,10 @@
     return [stats[Math.floor(0.025 * stats.length)], stats[Math.floor(0.975 * stats.length) - 1]];
   }
 
-  // (予測確率, 実績0/1) を区間に分け、[下限, 上限, 件数, 予測の平均%, 実績%] を返す（PC版の calibration_table）
   function calibrationTable(pairs, edges) {
     const out = [];
     for (let i = 0; i < edges.length - 1; i++) {
       const lo = edges[i], hi = edges[i + 1];
-      // 100% を超える推定（AI の書き誤り）は最後の区間に入れる
       const sel = pairs.filter(([p]) => (lo <= p * 100 && p * 100 < hi) || (hi === edges[edges.length - 1] && p * 100 >= hi));
       if (sel.length) {
         out.push([lo, hi, sel.length, sel.reduce((t, [p]) => t + p, 0) / sel.length * 100, sel.reduce((t, [, y]) => t + y, 0) / sel.length * 100]);
@@ -1283,9 +1182,7 @@
 
   const sumOf = (arr) => arr.reduce((t, v) => t + v, 0);
 
-  // 記録から回収率・精度・キャリブレーションを計算する（PC版の compute_summary と同じ数値）
   function computeSummary(records) {
-    // 区間（ブートストラップ）は並び順で変わるので、race_id 順にそろえる（PC版と同じ値にするため）
     const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
     const sortKey = (r) => [String(r.race_id || ""), String(r["日付"] || ""), String(r["競馬場"] || ""), parseInt(r["レース番号"], 10) || 0];
     const sortRaces = (rs) => rs.map((r) => [sortKey(r), r])
@@ -1299,16 +1196,12 @@
       own_bets: null, own_bet_rows: [], market_bets: null, market_bet_rows: [],
       brier: null, calib_win: null, calib_place: null, clv: null,
     };
-    // 自分で買った馬券（AI の回答が無いレースも含む）
     const ownRaces = sortRaces(records.filter((r) => r["結果"] && Array.isArray(r["購入"]) && r["購入"].length));
     if (ownRaces.length) [out.own_bets, out.own_bet_rows] = betSummary(ownRaces, "購入");
-    // AI なしの目安（収集したときに市場の歪みから出した買い目。見送りのレースも数える）
     const mktRaces = sortRaces(records.filter((r) => r["結果"] && Array.isArray(r["市場買い目"])));
     if (mktRaces.length) [out.market_bets, out.market_bet_rows] = betSummary(mktRaces, "市場買い目");
     if (!races.length) return out;
 
-    // 回収率（期待値重視の買い目。的中重視の買い目は、それを記録したレースだけで別に。PC版の _bet_summary）
-    // 的中重視だけで記録したレースは期待値重視に数えない。的中重視は #HIT を記録したか、買い方が的中重視・両方のレース（PC版と同じ）
     const evRaces = races.filter((r) => r["買い方"] !== "hit");
     if (evRaces.length) [out.bets, out.bet_rows] = betSummary(evRaces, "買い目");
     const hitRaces = races.filter((r) => Array.isArray(r["AI"]["的中買い目"]) || ["hit", "both"].includes(r["買い方"]));
@@ -1318,7 +1211,6 @@
     return out;
   }
 
-  // AI の買い目（期待値重視・的中重視）に入った馬番（PC版の _bet_horses）
   function betHorses(record) {
     const nos = [], ai = record["AI"] || {};
     for (const key of ["買い目", "的中買い目"]) {
@@ -1333,7 +1225,6 @@
     return nos;
   }
 
-  // 締切オッズとの比較（CLV。PC版の _clv_summary）
   function clvSummary(races, out) {
     const perRace = [], hiMoves = [], loMoves = [];
     const byNum = (a, b) => { const x = /^\d+$/.test(a), y = /^\d+$/.test(b); return x && y ? +a - +b : x ? -1 : y ? 1 : (a < b ? -1 : a > b ? 1 : 0); };
@@ -1402,7 +1293,6 @@
     if (perRace.length) {
       bets.spent = sumOf(perRace.map((x) => x[0]));
       bets.ret = sumOf(perRace.map((x) => x[1]));
-      // 返還だけで戻ったレースは的中に数えない
       bets.hit_races = perRace.filter((x) => x[2]).length;
       const [lo, hi] = bootstrapCi((idx) => {
         const s = sumOf(idx.map((i) => perRace[i][0]));
@@ -1446,12 +1336,9 @@
     return out;
   }
 
-  // ========== 即PAT・A-PAT の発売カレンダー（keiba.go.jp/jranet/calendar/YYYYMM.html） ==========
 
-  // カレンダーの競馬場名を netkeiba の名前（KEIBA_CODES のキー）にそろえる
   const PAT_VENUE_ALIASES = { "帯広": "帯広(ば)", "ばんえい": "帯広(ば)", "帯広ばんえい": "帯広(ば)" };
 
-  // 発売範囲 "全R" / "1～5R" を {all, from, to} にする。読めなければ null
   function parsePatRange(text) {
     const t = String(text).replace(/\s/g, "");
     if (/^全R?$/.test(t) || t === "全レース") return { all: true, from: 1, to: 99 };
@@ -1461,12 +1348,6 @@
     return one ? { all: false, from: +one[1], to: +one[1] } : null;
   }
 
-  /**
-   * 1か月分の発売カレンダーを読む。返り値：
-   * {days: {"27": {kind: "apat"|"pat", time: "10:00～20:48", venues: {"大井": {all, from, to, text, night, race}}}}}
-   * kind：apat＝即PAT・A-PAT の両方で買える日、pat＝即PAT だけで買える日。発売のない日は days に入れない。
-   * カレンダーの部分が見つからなければ null（ページの構造が変わったとき）
-   */
   function parsePatCalendar(doc) {
     const list = doc.querySelector(".calendar ul.stable");
     if (!list) return null;
@@ -1483,7 +1364,6 @@
         let venue = gt(dl.querySelector("dt"));
         let rangeText = gt([...dl.querySelectorAll(":scope > dd")].find((d) => !d.classList.contains("name")));
         let race = gt(dl.querySelector("dd.name > span"));
-        // 重賞の行は書き方が違う（<p class="buy"><span>船橋</span> 全R</p>）
         const buy = dl.querySelector("p.buy");
         if (!venue && buy) {
           venue = gt(buy.querySelector("span"));
@@ -1502,19 +1382,16 @@
     return { days };
   }
 
-  // 作ったテキストの指示文の部分だけを、今の条件で書き直す（収集し直さずに条件を変えられる）
   function withSettings(text, settings) {
     const i = text.indexOf("【AIへの指示】");
     return i < 0 ? text : text.slice(0, i) + promptText(settings);
   }
 
-  // 走破タイム "1:28.3" / "58.9" を秒に（PC版の _time_sec）
   function timeSec(t) {
     const m = /^(?:(\d+):)?(\d+(?:\.\d+)?)$/.exec(String(t || "").trim());
     return m ? (+(m[1] || 0)) * 60 + parseFloat(m[2]) : null;
   }
 
-  // 過去5走のうち、今回と同じ競馬場・同じ馬場種別・同じ距離のレースの最速タイム（PC版の speed_table）
   function speedTable(horses, keibajo, ri) {
     ri = ri || {};
     const dist = String(ri["距離"] || "").replace(/\D/g, "");
@@ -1555,7 +1432,6 @@
     return lines;
   }
 
-  // 各馬の勝率から Harville 法で、2着内・3着内・ワイド（2頭が3着内）・三連複（3頭が3着内）の確率（PC版の harville）
   function harville(probs) {
     const keys = Object.keys(probs).filter((k) => probs[k] != null && probs[k] > 0);
     const tot = sumOf(keys.map((k) => probs[k]));
@@ -1584,17 +1460,13 @@
     }
     return { top2, top3, pair, trio };
   }
-  // 出馬表の市場勝率から Harville 法の確率（市場勝率が欠けた馬がいれば null）。馬番の順に並べて計算する（PC版と同じ）
   function marketHarville(horses) {
     const running = horses.filter((h) => !h["取消"]);
     if (!running.length || running.some((h) => h["市場勝率"] == null)) return null;
-    // オブジェクトのキーは数字の順に並ぶので、Map ではなく配列の順で渡す
     const probs = {};
     for (const h of running) probs[String(parseInt(h["馬番"], 10))] = h["市場勝率"] / 100;
     return harville(probs);
   }
-  // Harville 法は人気馬の2・3着を多めに見積もるので、2着は勝率^λ2、3着は勝率^λ3 に比例するとして補正したもの
-  // （Benter 1994。λ2 = λ3 = 1 なら harville と同じ）。返り値の形は harville と同じ
   function harvilleDiscounted(probs, l2, l3) {
     const keys = Object.keys(probs).filter((k) => probs[k] != null && probs[k] > 0);
     const tot = sumOf(keys.map((k) => probs[k]));
@@ -1626,11 +1498,6 @@
     return { top2, top3, pair, trio };
   }
 
-  // AI なしの目安：単勝オッズの市場勝率から（補正した Harville 法で）複勝・ワイド・3連複の的中率を出し、
-  // 的中率 × オッズの下限（期待値）が MARKET_EV_MIN 以上・的中率が MARKET_PROB_MIN 以上の組を、期待値の高い順に最大 max_bets 点選ぶ。
-  // 単勝と複勝などは別々に売られるので、オッズが計算より高い（売れ残った）組があれば拾う。予想ではない。
-  // info は buildWithInfo の info、s は予想の条件（budget・max_bets）。
-  // 返り値: {cands: [{券種, 組み合わせ, p, odds, low, ev, pick}]（期待値の高い順）, bets: [{券種, 組み合わせ, 金額, 的中率}], reason, computed（計算できたか）}
   function marketPicks(info, s) {
     const out = { cands: [], bets: [], reason: "", computed: false };
     if (!info) { out.reason = "データがありません"; return out; }
@@ -1666,8 +1533,6 @@
     return out;
   }
 
-  // AI なしの目安を出したときの市場のデータ（記録に残し、あとで条件を変えて計算し直せるように）。
-  // {勝率: {馬番: 市場勝率(%)}, 複勝: {馬番: "1.4 - 2.0"}, ワイド: {組: "3.6 - 5.0"}, 3連複: {組: "12.3"}}（ワイド・3連複は人気上位10組）
   function marketSnapshot(info) {
     const runners = ((info && info.horses) || []).filter((h) => !h.cancel);
     const no = (h) => String(parseInt(h.no, 10));
@@ -1683,7 +1548,6 @@
     const m = String(text == null ? "" : text).replace(/,/g, "").match(/\d+(?:\.\d+)?/);
     return m ? parseFloat(m[0]) : null;
   }
-  // 同じ日・同じ競馬場の確定済みレース（[{"レース番号", "結果"}]）から【当日の傾向】の行（PC版の day_trend_lines）
   function dayTrendLines(dayResults) {
     const rows = (dayResults || []).filter((x) => x && x["結果"]).slice().sort((a, b) => a["レース番号"] - b["レース番号"]);
     if (!rows.length) return [];
@@ -1716,7 +1580,6 @@
     return lines;
   }
 
-  // AI へ送るテキストの出馬表（馬番・騎手・オッズ・市場勝率など）
   function aiHorseTable(horses) {
     const lines = [];
     const cols = [["馬番", 4, ">"], ["馬名", 20, "<"], ["性齢", 5, "<"], ["斤量", 5, ">"],
@@ -1745,7 +1608,6 @@
     return lines;
   }
 
-  // AI へ送るテキストの各馬の過去成績（直近5走と条件別成績）
   function aiHistory(horses) {
     const lines = [];
     const pcols = [["日付", 10, "<"], ["競馬場", 8, "<"], ["回", 2, "<"], ["距離", 7, "<"],
@@ -1788,7 +1650,6 @@
     return lines;
   }
 
-  // 市場勝率から Harville 法で計算した複勝・ワイド・三連複の的中率（AI の推定的中率の目安）
   function aiMarketLines(horses, wideTop, sanrenTop) {
     const lines = [];
     const hv = marketHarville(horses);
@@ -1864,8 +1725,6 @@
     return lines.map((l) => l.replace(/\s+$/, "")).join("\n");
   }
 
-  // ========== 締切前のオッズでの点検（Android版の発走5分前の取り直しで使う） ==========
-  // 収集した info（buildWithInfo の info）から、買い目のオッズ（単勝・複勝は馬の表、ワイド・3連複は人気上位10組）
   function betOddsFromInfo(b, info) {
     if (!info) return null;
     const nums = String(b["組み合わせ"] || "").split("-");
@@ -1880,9 +1739,6 @@
     const low = c && lowOf(c.odds);
     return low ? { text: c.odds, low } : null;
   }
-  // 記録した買い目を今のオッズで点検する。p は #BET の推定的中率（無ければ単勝は推定勝率・複勝は推定複勝率）。
-  // 返り値: [{group: "期待値重視"|"的中重視", 券種, 組み合わせ, odds, ev, ok}]（オッズが分からない買い目は ev: null）
-  // AI が見積もった的中率（0〜1）。#BET の推定的中率の列があればそれ、無ければ単勝は推定勝率・複勝は推定複勝率（ほかは null）
   function betProbOf(b, pred) {
     if (typeof b["的中率"] === "number" && b["的中率"] > 0) return b["的中率"] / 100;
     const a = (pred || {})[b["組み合わせ"]];
@@ -1905,8 +1761,6 @@
     return out;
   }
 
-  // 収集した部品から AI 貼り付け用テキストを作る（PC版 collect_race の後半）
-  // parts: {keibajo, race_date, race_no, shutuba:{horses,race_info}, keibago:{}, tan_fuku:{}, wide:[], sanren:[], sanren_note}
   function build(parts) {
     const horses = parts.shutuba.horses;
     const card = parts.keibago || {};
@@ -1928,9 +1782,8 @@
       parts.wide, parts.sanren, warnings, payoutRate, parts.collected_at || nowStamp(), parts.settings, parts.day_results);
   }
 
-  // build と同じテキストに、画面の要約に使う情報を添えて返す（アプリの結果画面用）
   function buildWithInfo(parts) {
-    const text = build(parts);  // build が horses に単勝・市場勝率を書き込む
+    const text = build(parts);
     const horses = parts.shutuba.horses;
     const ri = parts.shutuba.race_info || {};
     const active = horses.filter((h) => !h["取消"]);
@@ -1951,11 +1804,8 @@
         odds_notes: oddsNotes(horses),
         wide: (parts.wide || []).length,
         sanren: (parts.sanren || []).length,
-        // 単勝が発売前の予想オッズか（画面に注意を出す）
         predicted: horses.some((h) => !h["取消"] && h["単勝_予想"]),
-        // 同条件の走破タイム（画面の表に使う）
         speed: speedTable(horses, parts.keibajo, (parts.shutuba || {}).race_info),
-        // 買い目の期待値の表示に使う組み合わせのオッズ（人気上位10組。キーは comboKey と同じ形）
         combos: {
           "ワイド": (parts.wide || []).slice(0, 10).map((c) => ({ key: comboKey("ワイド", String(c["組み合わせ"]).match(/\d+/g) || []), odds: String(c["オッズ"]) })),
           "3連複": (parts.sanren || []).slice(0, 10).map((c) => ({ key: comboKey("3連複", String(c["組み合わせ"]).match(/\d+/g) || []), odds: String(c["オッズ"]) })),
@@ -1968,7 +1818,6 @@
           kyaku: h["脚質"] || "", trainer: h["調教師"] || "",
           cond: h["条件別成績"] || {}, mochi: h["持ち時計"] || "", combo: h["コンビ"] || "",
           interval: h["前走間隔"] || "", norikae: h["乗替"] || "", kinryo_diff: h["斤量差"] || "",
-          // 画面の小さな表に出す過去5走（上が新しい）
           past: (h["過去成績"] || []).map((r) => ({
             date: (r["日付"] || "").replace(/^\d{4}\//, ""), venue: (r["競馬場"] || "") + (r["JRA"] ? "(J)" : ""),
             dist: r["距離"] || "", baba: r["馬場"] || "", heads: r["頭数"] || "", ninki: r["人気"] || "",

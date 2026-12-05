@@ -1,11 +1,3 @@
-# keiba_scraper.py v5
-# 地方競馬の出馬表・オッズ・過去成績を netkeiba / keiba.go.jp から集め、
-# AI に貼り付けるテキストを作る。
-#
-# 使い方:
-#   python keiba_scraper.py                 … 対話形式（当日の開催一覧から選ぶ）
-#   python keiba_scraper.py 盛岡 5           … 当日の盛岡5R を直接取得
-#   python keiba_scraper.py 盛岡 5 1025      … 日付を指定（YYYYMMDD / MMDD / M/D も可）
 
 import json
 import math
@@ -32,9 +24,7 @@ except ImportError:
     sys.exit(1)
 
 
-# ========== 設定 ==========
 
-# netkeiba の競馬場コード（race_id の5〜6桁目）
 KEIBA_CODES = {
     "門別": "30", "盛岡": "35", "水沢": "36",
     "浦和": "42", "船橋": "43", "大井": "44", "川崎": "45",
@@ -43,11 +33,8 @@ KEIBA_CODES = {
     "帯広(ば)": "65",
 }
 CODE_TO_NAME = {v: k for k, v in KEIBA_CODES.items()}
-# コマンドラインで受け付ける別名
 NAME_ALIASES = {"帯広": "帯広(ば)", "ばんえい": "帯広(ば)", "帯広ばんえい": "帯広(ば)"}
 
-# keiba.go.jp (NAR公式) の競馬場コード — netkeiba と異なる
-# 帯広(ばんえい)は 3、姫路は 28（keiba.go.jp の当日メニューで確認：2026-10-26 帯広ば・2026-03-04 姫路）
 KEIBAGO_CODES = {
     "門別": "36", "盛岡": "10", "水沢": "11",
     "浦和": "18", "船橋": "19", "大井": "20", "川崎": "21",
@@ -68,25 +55,15 @@ UA = (
 COND_MAP = {"稍": "稍重", "不": "不良", "良": "良", "重": "重",
             "稍重": "稍重", "不良": "不良"}
 
-# 買い目に採用する期待値の下限。
-# 控除率（約20〜25%）を越えるには市場より大きく高い確率を見積もる必要があり、
-# 多数の候補から期待値の最大値を選ぶと推定の上振れを拾いやすいので、1.0 より高く取る。
-# 検証（verify）の実績を見て決め直す
 EV_MIN = 1.2
 
-# AI に伝える予算（円）と最大点数。1点は100円単位
 BUDGET = 1000
 MAX_BETS = 3
 
-# 買い目の出し方: "ev"=期待値重視 / "hit"=的中重視 / "both"=両方を別々に出す（Android版は設定画面で変えられる）
 BET_MODE = "both"
-# 的中重視の条件：推定的中率の下限（%）と期待値の下限
 HIT_MIN = 30
 HIT_EV_MIN = 0.9
 
-# AI への指示文（出力テキストの末尾に付ける）。文言を変えるときはここだけ直す
-# {GOAL}・{BET_STEP}・{BET_OUTPUT}・{BLOCK_NOTE}・{BET_BLOCK} は買い目の出し方（BET_MODE）ごとの文（MODE_TEXT）に、
-# {BUDGET}・{MAX_BETS}・{EV_MIN}・{HIT_MIN}・{HIT_EV_MIN} は上の値に置き換わる（Android版は設定画面で変えられる）
 PROMPT_TEXT = """
 【AIへの指示】
 上記データだけを使って、このレースの買い目を決めてください。
@@ -129,24 +106,22 @@ PROMPT_TEXT = """
 {BET_BLOCK}
 """
 
-TIMEOUT_PAGE     = 20000  # ページロード待機 (ms)
-TIMEOUT_SELECTOR = 10000  # セレクタ出現待機 (ms)
-RETRY            = 2      # ページ取得の試行回数
-REQUEST_INTERVAL = 2.0    # サイトへのアクセス間隔の下限 (秒)。サーバ負荷を避けるため短くしない
-KEIBAGO_INTERVAL = 10.0   # keiba.go.jp を開く前にあける間隔 (秒)。robots.txt の Crawl-delay に合わせる。短くしない
+TIMEOUT_PAGE     = 20000
+TIMEOUT_SELECTOR = 10000
+RETRY            = 2
+REQUEST_INTERVAL = 2.0
+KEIBAGO_INTERVAL = 10.0
 
-# 判断の基準・件数など（Android版の scraper.js の CONFIG・Kotlin の Config と同じ値。tests/test_config.py で確かめる）
-PAYBACK_MAX_ODDS = 1.1     # 複勝・ワイドでオッズの下限がこれ以下の組は、当たってもほぼ元返し（指示文で選ばないよう伝える）
-CLV_VIEW_POINTS = 2        # CLV：AI が市場より「高く（低く）見た」とみなす推定勝率の差（ポイント）
-VERDICT_MIN_RACES = 30     # 集計の判定（どちらが当たっているか等）を出す最少レース数
-DAY_RESULTS_MAX = 6        # 当日の傾向に使う、このレースより前のレース数（新しい順）
-
-
-RECORD_DIR = OUTPUT_DIR / "records"  # 予想と結果の記録（1レース1ファイル）
-RECORD_SCHEMA = 2  # 記録の形式の版（中身は docs/record-format.md。上げたら migrate_record に直し方を足す）
+PAYBACK_MAX_ODDS = 1.1
+CLV_VIEW_POINTS = 2
+VERDICT_MIN_RACES = 30
+DAY_RESULTS_MAX = 6
 
 
-# ========== 表示幅（全角=2）を考慮した整形 ==========
+RECORD_DIR = OUTPUT_DIR / "records"
+RECORD_SCHEMA = 2
+
+
 
 def disp_width(s):
     """全角文字を2、半角文字を1として表示幅を返す"""
@@ -160,7 +135,6 @@ def pad(s, width, align="<"):
     return s + space if align == "<" else space + s
 
 
-# ========== 入力処理 ==========
 
 def _sum(values):
     """小数を先頭から順に足す（Python 3.12 以降の sum は誤差を補正するので、Android版の足し方と値がずれる）"""
@@ -189,7 +163,7 @@ def parse_date(text, today=None):
             elif len(parts) == 3:
                 y = int(parts[0])
                 if len(parts[0]) <= 2:
-                    y += 2000  # 26/10/25 は 2026年
+                    y += 2000
                 elif len(parts[0]) != 4:
                     return None
                 d = datetime(y, int(parts[1]), int(parts[2]))
@@ -220,7 +194,6 @@ def ask_choice(prompt, n, default=None):
         print(f"1〜{n} の番号を入力してください。")
 
 
-# ========== 共通: ページ取得 ==========
 
 _last_access = 0.0
 
@@ -280,7 +253,6 @@ def fetch_html(page, url):
     return None
 
 
-# ========== 開催一覧 ==========
 
 def fetch_race_list(page, race_date):
     """指定日の開催一覧を取得する。
@@ -321,7 +293,6 @@ def parse_race_list(html):
         code = races[0]["race_id"][4:6]
         name = CODE_TO_NAME.get(code)
         if not name:
-            # 未登録の競馬場は見出しから名前を取る（"9回 盛岡 4日目" → "盛岡"）
             title = dl.select_one(".RaceList_DataTitle")
             raw = title.get_text(" ", strip=True) if title else code
             name = re.sub(r"\d+回|\d+日目", "", raw).strip() or code
@@ -380,7 +351,6 @@ def choose_race_manual():
     return name, no
 
 
-# ========== 出馬表 ==========
 
 def scrape_shutuba(page, url):
     """出馬表を取得。(horses, soup) を返す。取得失敗時は ([], None)"""
@@ -402,7 +372,6 @@ def parse_shutuba(soup):
     else:
         horses = [h for h in (_parse_dl_horse(dl) for dl in soup.select("dl.HorseList")) if h]
 
-    # 脚質は出馬表下の「脚質」表から馬番で引く
     kyaku = parse_kyaku_type(soup)
     for h in horses:
         if not h.get("脚質"):
@@ -432,10 +401,9 @@ def _parse_tr_horse(tr):
         "調教師": _text(tr.select_one("td.Trainer a")),
         "脚質": "",
         "過去成績": [],
-        "要補完": True,  # 現行ページは出馬表に過去成績がないため keiba.go.jp で補完する
+        "要補完": True,
     }
 
-    # 斤量（td.Txt_C のうち "54.0" 形式のもの。▲などの減量記号は除く）
     h["斤量"] = ""
     for td in tr.select("td.Txt_C"):
         t = re.sub(r"[▲△☆★◇]", "", td.get_text(strip=True))
@@ -443,14 +411,12 @@ def _parse_tr_horse(tr):
             h["斤量"] = t
             break
 
-    # 馬体重 "432(0)" / "430(-3)" / 未発表は数字なし
     m = re.search(r"(\d{3})\s*\(([+-]?\d+)\)", _text(tr.select_one("td.Weight")))
     if m:
         h["馬体重"], h["体重増減"] = int(m.group(1)), int(m.group(2))
     else:
         h["馬体重"], h["体重増減"] = "未発表", 0
 
-    # 出馬表に載っている単勝・人気（オッズページが取れなかったときの予備）
     odds_m = re.search(r"\d+\.\d", _text(tr.select_one("td.Popular.Txt_R")))
     h["単勝_出馬表"] = odds_m.group(0) if odds_m else ""
     ninki = _text(tr.select_one("td.Popular.Txt_C"))
@@ -548,7 +514,6 @@ def _parse_netkeiba_past_li(li):
     return rec
 
 
-# ========== レース基本情報 ==========
 
 def scrape_race_info(soup):
     """出馬表 soup からレース条件を取得"""
@@ -559,7 +524,6 @@ def scrape_race_info(soup):
 
     info["レース名"] = _text(soup.select_one(".RaceName"))
 
-    # RaceData01: "14:05発走 / ダ1200m (左) / 天候:小雨 / 馬場:不"
     rd1 = soup.select_one(".RaceData01")
     if rd1:
         text = rd1.get_text(separator=" ", strip=True)
@@ -574,7 +538,6 @@ def scrape_race_info(soup):
         if m2:
             info["馬場状態"] = COND_MAP.get(m2.group(1), m2.group(1))
 
-    # RaceData02: "9回 盛岡 4日目 サラ系一般 C2 9頭"
     rd2 = soup.select_one(".RaceData02")
     if rd2:
         spans = [s.get_text(strip=True) for s in rd2.find_all("span")]
@@ -588,7 +551,6 @@ def scrape_race_info(soup):
     return info
 
 
-# ========== keiba.go.jp 過去成績・馬柱 ==========
 
 def scrape_keibago(page, keibajo_name, race_date, race_no):
     """keiba.go.jp の出馬表（馬柱）から全馬の過去5走と成績集計を取得する。
@@ -661,7 +623,6 @@ def _parse_keibago_horse(rows):
 
     data = {"過去成績": [], "条件別成績": {}, "持ち時計": "", "コンビ": ""}
 
-    # 着別成績（全・左・右・場・距）と最高タイム
     arrival = r0.select_one("table.arrival")
     if arrival:
         for tr in arrival.find_all("tr"):
@@ -671,9 +632,7 @@ def _parse_keibago_horse(rows):
             elif len(tds) == 2:
                 data["持ち時計"] = f"{tds[0]}（{tds[1]}）" if tds[1] else tds[0]
 
-    # 今回の騎手とこの馬のコンビ成績（"54.0 0-1-0-4" の後半）
     for td in _cells(r1):
-        # ばんえいは斤量が "730"（kg・小数なし）
         m = re.fullmatch(r"[^\d\s]*\s*(?:\d{2}\.\d|\d{3})\s+(\d+-\d+-\d+-\d+)", td.get_text(" ", strip=True))
         if m:
             data["コンビ"] = m.group(1)
@@ -689,7 +648,6 @@ def _parse_keibago_horse(rows):
             continue
         rec["クラス"] = cols[1][k].get_text(strip=True)
 
-        # "7人 432 菅原辰 54.0"（ばんえいは "3人 1035 中原蓮 690"：馬体重4桁・斤量3桁）
         m = re.search(r"(\d+)人\s+(\d{3,4})?\s*(\S+)?\s+(\d{2}\.\d|\d{3})(?!\d)", cols[2][k].get_text(" ", strip=True))
         if m:
             rec["人気"] = m.group(1)
@@ -697,17 +655,14 @@ def _parse_keibago_horse(rows):
             rec["騎手"] = m.group(3) or ""
             rec["斤量"] = m.group(4)
 
-        # "1:15.9 7-6 37.6"
         t = cols[3][k].get_text(" ", strip=True)
         m1 = re.search(r"\d:\d{2}\.\d", t)
         rec["タイム"] = m1.group(0) if m1 else ""
         m2 = re.search(r"\b\d{1,2}(?:-\d{1,2}){1,3}\b", t)
         rec["通過"] = m2.group(0) if m2 else ""
-        # 上がりはタイムを除いた残りから読む（ばんえいは上がりが無く、"2:11.4" の "11.4" を取り違えないように）
         m3 = re.search(r"(\d{2}\.\d)\s*$", re.sub(r"\d:\d{2}\.\d", "", t))
         rec["上がり"] = m3.group(1) if m3 else ""
 
-        # "1.7 カンフーヒーロー"：負けは +1.7（勝ち馬から遅れた秒）、勝ちは -1.0（2着につけた差）
         m4 = re.match(r"(\d+\.\d)", cols[4][k].get_text(" ", strip=True))
         if m4:
             rec["差"] = ("-" if rec["着順"] == "1着" else "+") + m4.group(1)
@@ -734,7 +689,7 @@ def _parse_keibago_raceinfo(ri):
     elif m_rank and rank_text == "":
         rec = {"着順": f"{int(m_rank.group(1))}着"}
     else:
-        rec = {"着順": rank_text}  # "取止", "除外" 等
+        rec = {"着順": rank_text}
 
     text = ri.get_text(" ", strip=True)
     m_date = re.search(r"(\d{2})\.(\d{2})\.(\d{2})\s+(良|稍重|稍|重|不良|不|\d{1,2}\.\d)\s+(\d+)頭", text)
@@ -755,7 +710,6 @@ def _parse_keibago_raceinfo(ri):
     return rec
 
 
-# ========== 単勝・複勝オッズ ==========
 
 def _row_horse_no(tr):
     """オッズ表の1行から馬番を返す。
@@ -768,7 +722,7 @@ def _row_horse_no(tr):
             return m.group(1)
     tds = tr.find_all("td")
     if len(tds) >= 2 and tds[1].get_text(strip=True).isdigit():
-        return tds[1].get_text(strip=True)  # 0列目=枠番、1列目=馬番
+        return tds[1].get_text(strip=True)
     return None
 
 
@@ -806,7 +760,6 @@ def parse_tan_fuku(html):
 
     tan = parse_table(tan_t, False)
     fuku = parse_table(fuku_t, True)
-    # 発売前は単勝の表が netkeiba の「予想オッズ」（実際の投票ではない）になり、複勝の表は無い
     predicted = len(tables) == 1 and _is_predicted(tan_t)
     out = {no: {"単勝": tan.get(no, "--"), "複勝": fuku.get(no, "--")} for no in set(tan) | set(fuku)}
     if predicted:
@@ -823,8 +776,6 @@ def _is_predicted(table):
     return bool(first) and "予想" in first.get_text(" ")
 
 
-# 単勝・複勝の両方の表にオッズの数字が入るまで待つ（オッズはページを開いたあとに埋まるため、
-# 単勝の表だけ見ていると、複勝が空のうちに読んでしまう）
 _TANFUKU_READY_JS = """() => {
     const t = [...document.querySelectorAll('table.RaceOdds_HorseList_Table')];
     // 発売前は予想オッズの表が1つだけ（複勝の表は出てこないので待たない）
@@ -852,7 +803,6 @@ def scrape_tan_fuku(page, url):
     return odds
 
 
-# ========== ワイド・三連複 ==========
 
 def _extract_combos(html, all_combos):
     soup = BeautifulSoup(html, "html.parser")
@@ -876,11 +826,9 @@ def _extract_combos(html, all_combos):
             }
 
 
-# オッズ表の中身を1本の文字列にする（切替前後の比較用）
 _COMBO_SIG_JS = """() => [...document.querySelectorAll('td.Odds[cart-item]')]
     .map(e => e.getAttribute('cart-item') + ':' + e.innerText).join('|')"""
 
-# 表の中身が切替前と違い、オッズの数字が入っていれば true
 _COMBO_CHANGED_JS = """(before) => {
     const cells = [...document.querySelectorAll('td.Odds[cart-item]')];
     const sig = cells.map(e => e.getAttribute('cart-item') + ':' + e.innerText).join('|');
@@ -900,7 +848,6 @@ def axis_values(soup):
             and not re.search(r"取消|除外", o.get_text())]
 
 
-# 人気順の表を見分けるための券種名（表の直前の見出しや表の1行目に出る）
 _BET_LABELS = {"3連複": "3連複", "三連複": "3連複", "3連単": "3連単", "三連単": "3連単",
                "馬単": "馬単", "馬連": "馬連", "ワイド": "ワイド", "単勝": "単勝", "複勝": "複勝", "枠連": "枠連", "枠単": "枠単"}
 
@@ -969,7 +916,6 @@ def scrape_combo_odds(page, url, label):
     all_combos = {}
     _extract_combos(html, all_combos)
 
-    # 三連複は軸馬ごとに表が切り替わるので、全軸馬を順に読む
     note = ""
     if "type=b7" in url:
         values = axis_values(BeautifulSoup(html, "html.parser"))
@@ -979,8 +925,6 @@ def scrape_combo_odds(page, url, label):
                 before = page.evaluate(_COMBO_SIG_JS)
                 wait_interval()
                 page.select_option("#list_select_horse", value=val)
-                # 切替前の表にも td.Odds[cart-item] はあるため、セレクタ待ちでは古い表を読んでしまう。
-                # 表の中身（組み合わせとオッズ）が切替前から変わり、オッズの数字が入るまで待つ
                 page.wait_for_function(_COMBO_CHANGED_JS, arg=before, timeout=TIMEOUT_SELECTOR)
                 _extract_combos(page.content(), all_combos)
             except Exception:
@@ -995,7 +939,6 @@ def scrape_combo_odds(page, url, label):
     return [{"組み合わせ": c["組み合わせ"], "オッズ": c["オッズ表示"]} for c in top], note
 
 
-# ========== データマージ・チェック ==========
 
 def merge_data(horses, tan_fuku):
     for h in horses:
@@ -1003,7 +946,6 @@ def merge_data(horses, tan_fuku):
         h["単勝"] = odds.get("単勝", "--")
         h["複勝"] = odds.get("複勝", "--")
         h["単勝_予想"] = bool(odds.get("予想"))
-        # オッズページで取れなかった単勝は出馬表の値で埋める
         h["単勝_代用"] = False
         if h["単勝"] in ("", "--") and h.get("単勝_出馬表"):
             h["単勝"] = h["単勝_出馬表"]
@@ -1011,7 +953,6 @@ def merge_data(horses, tan_fuku):
     return horses
 
 
-# 騎手名の前に付く記号（減量・女性騎手など）と、表記の揺れやすい字
 _JOCKEY_MARKS = "★☆▲△◇◆□■○●▼▽※＊*"
 _KANJI_VARIANTS = str.maketrans({"齋": "斉", "齊": "斉", "斎": "斉", "邊": "辺", "邉": "辺", "髙": "高", "﨑": "崎",
                                  "濱": "浜", "澤": "沢", "櫻": "桜", "廣": "広", "國": "国", "嶋": "島", "德": "徳",
@@ -1045,8 +986,6 @@ def add_derived_fields(h, race_date):
         h["前走間隔"] = f"{days}日"
     except ValueError:
         pass
-    # keiba.go.jp の騎手名は略記（例: 菅原辰）なので前方一致で比べる
-    # 騎手名は略記（例: 菅原辰）や記号付き（★齋藤友）なので、そろえてから前方一致で比べる
     now_j, last_j = norm_jockey(h.get("騎手", "")), norm_jockey(last.get("騎手", ""))
     if now_j and last_j:
         h["乗替"] = "なし" if now_j.startswith(last_j) or last_j.startswith(now_j) else f"あり（前走 {last.get('騎手', '')}）"
@@ -1074,7 +1013,6 @@ def add_market_prob(horses):
     total = _sum(inv.values())
     for h in horses:
         h["市場勝率"] = inv[h["馬番"]] / total * 100 if total and h["馬番"] in inv else None
-    # 単勝が欠けた馬がいると Σ(1/オッズ) が小さくなり払戻率を過大に見積もるので、全頭そろったときだけ返す
     active = sum(1 for h in horses if not h.get("取消"))
     return 1 / total if total and len(inv) == active else None
 
@@ -1107,14 +1045,12 @@ def check_data(horses):
     return warnings
 
 
-# ========== クリップボード ==========
 
 def copy_to_clipboard(text):
     """Windows のクリップボードへコピーする。成功したら True"""
     if sys.platform != "win32":
         return False
     try:
-        # clip.exe は BOM 付き UTF-16 を Unicode として受け取る
         subprocess.run(["clip"], input=text.encode("utf-16"), check=True)
         return True
     except Exception:
@@ -1132,7 +1068,6 @@ def copy_to_clipboard(text):
         return False
 
 
-# ========== AI貼り付け用テキスト整形 ==========
 
 def odds_notes(horses):
     """オッズの偏りの注記（Android版の oddsNotes と同じ）。
@@ -1146,7 +1081,7 @@ def odds_notes(horses):
         fuku = re.findall(r"\d+\.\d+", str(h.get("複勝", "")))
         if tan and fuku:
             rows.append((h, tan[0], fuku[0]))
-    rows.sort(key=lambda r: float(r[1]))  # 単勝の低い順（人気順）
+    rows.sort(key=lambda r: float(r[1]))
     notes = []
     for i, (h, tan, fuku) in enumerate(rows):
         if i < 3 or float(fuku) > 2.0:
@@ -1165,7 +1100,6 @@ def fmt_ev(v):
     return s[:-1] if s.endswith("0") else s
 
 
-# 買い目の出し方ごとの指示文の部品（Android版の MODE_TEXT と同じ文面）
 _BET_BLOCK_EV = "#BET\n券種,組み合わせ,金額,推定的中率\nワイド,3-7,500,18.5"
 _BET_BLOCK_HIT = "#HIT\n券種,組み合わせ,金額,推定的中率\n複勝,3,500,62.0"
 _STEP_HEAD = ("5. 買い目：期待値 = 推定的中率(%) ÷ 100 × オッズ で計算する。推定的中率は、単勝は推定勝率、複勝は推定複勝率、"
@@ -1248,7 +1182,7 @@ def speed_table(horses, keibajo, race_info):
             if str(r.get("距離", "")).replace("m", "") != surface + dist:
                 continue
             if not re.match(r"\d", str(r.get("着順", ""))):
-                continue  # 取止・中止などはタイムが無い
+                continue
             sec = _time_sec(r.get("タイム"))
             if sec is None:
                 continue
@@ -1533,7 +1467,6 @@ def format_for_ai(horses, keibajo, date, race_no, race_info=None,
     return "\n".join(line.rstrip() for line in lines)
 
 
-# ========== 1レース分の収集 ==========
 
 def scrape_day_results(page, code, race_date, race_no):
     """同じ日・同じ競馬場で、このレースより前の確定済みレースの結果を読む（新しい順に最大 DAY_RESULTS_MAX レース）。
@@ -1583,7 +1516,6 @@ def collect_race(page, keibajo_name, race_date, race_no):
     print(f"\n収集対象: {keibajo_name} {race_date[:4]}/{race_date[4:6]}/{race_date[6:]} {race_no}R"
           f"（race_id: {race_id}）")
 
-    # 当日の傾向に使う、この日の前のレースの結果（オッズをなるべく新しくするため、オッズより先に読む）
     print("\n[当日の結果]")
     day_results = scrape_day_results(page, code, race_date, race_no)
     print(f"  確定済み {len(day_results)}レース")
@@ -1604,7 +1536,6 @@ def collect_race(page, keibajo_name, race_date, race_no):
         d = card.get(h["馬番"])
         if not d:
             continue
-        # keiba.go.jp の過去成績は人気・騎手・着差なども含むので、取れたら優先して使う
         if d["過去成績"] or h.get("要補完"):
             h["過去成績"] = d["過去成績"]
         h["条件別成績"] = d["条件別成績"]
@@ -1655,7 +1586,6 @@ def collect_race(page, keibajo_name, race_date, race_no):
         except (OSError, ValueError):
             old = None
     if old and (old.get("AI") or old.get("結果")):
-        # 記録済みのレースを取り直したときは、新しい AI の回答を記録したときだけ置き換える（取得済みの結果は残す）
         print("  このレースは記録済みです。新しい AI の回答を記録したときだけ、今回のオッズで記録し直します。")
         if old.get("結果"):
             record["結果"] = old["結果"]
@@ -1664,7 +1594,6 @@ def collect_race(page, keibajo_name, race_date, race_no):
     ask_ai_answer(record, path.with_name(path.stem + "_ai.txt"), text)
 
 
-# ========== 予想の記録 ==========
 
 def migrate_record(r):
     """古い形式の記録を今の形式（RECORD_SCHEMA）に直す。dict でなければ None。Android版の migrateRecord と同じ。
@@ -1762,7 +1691,6 @@ def read_clipboard():
 def _num(text):
     """'12.5' '12.5%' '1,000円' などを float にする。読めなければ None"""
     t = re.sub(r"[%％円,，\s]", "", str(text)).translate(_ZEN_DIGITS)
-    # Android版と同じく、普通の数字の書き方だけを受け付ける（nan・inf・1_000 などは読まない）
     if not re.fullmatch(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?", t):
         return None
     v = float(t)
@@ -1778,7 +1706,6 @@ def normalize_bet_type(name):
     return {"3複": "3連複", "3単": "3連単"}.get(t, t)
 
 
-# 券種ごとの (組み合わせの頭数, 着順の順序を区別するか)
 BET_SPECS = {
     "単勝": (1, False), "複勝": (1, False),
     "枠連": (2, False), "馬連": (2, False), "ワイド": (2, False),
@@ -1845,7 +1772,6 @@ def parse_ai_block(text):
     heads = [_block_header(ln) for ln in lines]
     if "PRED" not in heads:
         return None
-    # 指示文の書式例にも #PRED があるので、最後に出てくる #PRED から読む
     start = len(heads) - 1 - heads[::-1].index("PRED")
     pred, bets, hit_bets, section = {}, [], [], None
     has_hit = False
@@ -1855,7 +1781,7 @@ def parse_ai_block(text):
             has_hit = has_hit or head == "HIT"
             continue
         if ln.startswith("```"):
-            section = None  # コードブロックの終わり。次の見出しまで読まない（#HIT が別のブロックにあっても読む）
+            section = None
             continue
         if not ln:
             continue
@@ -1866,14 +1792,12 @@ def parse_ai_block(text):
                 if win is not None and place is not None:
                     pred[str(int(cells[0].translate(_ZEN_DIGITS)))] = {"勝率": win, "複勝率": place}
         elif section in ("BET", "HIT"):
-            # 金額の「1,000」の桁区切りで切れないよう、区切りは最初の2つだけで分ける
             cells = [_trim(c) for c in re.split(r"[,，\t]", ln, maxsplit=2)]
             if len(cells) < 3:
                 continue
             bet_type = normalize_bet_type(cells[0])
             nums = re.findall(r"[0-9]+", cells[1].translate(_ZEN_DIGITS))
             amount, prob = _amount_and_prob(cells[2])
-            # 馬番の数が券種と合わない行（「ワイド,3,100」など）や、100円未満の金額は読まない
             if bet_type in BET_SPECS and len(nums) == BET_SPECS[bet_type][0] and amount is not None and int(amount) >= 100:
                 bet = {"券種": bet_type, "組み合わせ": combo_key(bet_type, nums), "金額": int(amount)}
                 if prob is not None:
@@ -1881,17 +1805,14 @@ def parse_ai_block(text):
                 (hit_bets if section == "HIT" else bets).append(bet)
     if not pred:
         return None
-    # 買い目は期待値重視（#BET）、的中買い目は的中重視（#HIT。ブロックがあるときだけ）
     block = {"予想": pred, "買い目": bets}
     if has_hit:
         block["的中買い目"] = hit_bets
-    # 指示文の書式例そのもの（AI の回答に記録用ブロックが無く、指示文ごとコピーしたとき）は記録しない
     if block in _EXAMPLE_BLOCKS:
         return None
     return block
 
 
-# 指示文の書式例の記録用ブロック（これと同じなら AI の回答ではない。推定的中率の列が無かった頃の例も）
 _EX_PRED = {"1": {"勝率": 12.5, "複勝率": 35.0}}
 _EX_EV = [{"券種": "ワイド", "組み合わせ": "3-7", "金額": 500, "的中率": 18.5}]
 _EX_HIT = [{"券種": "複勝", "組み合わせ": "3", "金額": 500, "的中率": 62.0}]
@@ -1923,7 +1844,6 @@ def ask_ai_answer(record, ai_text_path, scraped_text=None):
         if abs(total - 100) > 5:
             print(f"  ※推定勝率の合計が {total:.1f}% です（100% から外れています）。そのまま記録します。")
         record["AI"] = {**parsed, "記録時刻": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
-        # Android版と同じく、記録したときの買い方と条件を残す（集計で期待値重視・的中重視を分けるため）
         record.update({"買い方": BET_MODE, "EV_MIN": EV_MIN, "HIT_MIN": HIT_MIN, "HIT_EV_MIN": HIT_EV_MIN, "予算": BUDGET})
         save_record(record)
         ai_text_path.write_text(text, encoding="utf-8")
@@ -1944,7 +1864,6 @@ def run_record():
     if not recs:
         print("\nAI の回答が未記録のレースはありません。")
         return
-    # race_id は競馬場コードが日付より前にあるので、収集時刻（無ければ日付）で新しい順に並べる
     recs.sort(key=lambda r: (str(r.get("収集時刻") or r.get("日付", "")), str(r.get("race_id") or "")), reverse=True)
     recs = recs[:15]
     print("\nAI の回答が未記録のレース（新しい順に最大15件）:")
@@ -1955,9 +1874,7 @@ def run_record():
     ask_ai_answer(r, path)
 
 
-# ========== レース結果の取得 ==========
 
-# 着順表と払戻表が描画されるまで待つ（クラス名に頼らず、見出しの文字で判定する）
 _RESULT_READY_JS = """() => {
     const hasOrder = [...document.querySelectorAll('table')].some(
         t => t.innerText.includes('着順') && t.innerText.includes('馬番')
@@ -1992,7 +1909,6 @@ def parse_result(html):
     order, notes = {}, []
     odds, waku, ninki = {}, {}, {}
 
-    # 着順表: 見出し行に「着順」と「馬番」がある表
     for table in soup.find_all("table"):
         rows = table.find_all("tr")
         head = next((tr for tr in rows if tr.find("th")), None)
@@ -2021,7 +1937,6 @@ def parse_result(html):
         if order:
             break
 
-    # 払戻表: 行の先頭が券種名で、続くセルが「組み合わせ」「払戻（○円）」の行
     payouts = {}
     for tr in soup.find_all("tr"):
         cells = tr.find_all(["th", "td"])
@@ -2043,14 +1958,12 @@ def parse_result(html):
         for c, pay in zip(combos, pays):
             table[combo_key(bet_type, c)] = pay
 
-    # 4コーナーの通過順（無ければいちばん後ろのコーナー）
     corners = []
     for tr in soup.select("table.Corner_Num tr"):
         th, td = tr.find("th"), tr.find("td")
         if th and td:
             corners.append((th.get_text(strip=True), td.get_text()))
     corner_text = next((t for h, t in corners if h.startswith("4")), corners[-1][1] if corners else "")
-    # レースの条件（距離・馬場）
     cond = []
     rd = soup.select_one(".RaceData01")
     if rd:
@@ -2065,10 +1978,8 @@ def parse_result(html):
 
 def scrape_result(page, race_id):
     url = f"{NETKEIBA}/race/result.html?race_id={race_id}"
-    # 結果ページは HTML に表が入っているので、描画せずに HTML を取って解析する（未確定でも待たずに判定できる）
     html = fetch_html(page, url)
     if html is None:
-        # 取れないときだけ、これまでどおりブラウザで開いて表が出るのを待つ
         html = fetch_page(page, url)
         if not html:
             return None
@@ -2076,7 +1987,7 @@ def scrape_result(page, race_id):
             page.wait_for_function(_RESULT_READY_JS, timeout=TIMEOUT_SELECTOR)
             html = page.content()
         except PlaywrightTimeout:
-            pass  # 未確定のときは表が出ない。取れた分で判定する
+            pass
     res = parse_result(html)
     finished = any(v.isdigit() for v in res["着順"].values())
     if not finished or "単勝" not in res["払戻"]:
@@ -2085,7 +1996,6 @@ def scrape_result(page, race_id):
     return res
 
 
-# ========== 検証 ==========
 
 def settle_bets(record, key="買い目"):
     """買い目ごとの払戻を計算する。払戻が読めていない券種があれば None を返す
@@ -2093,10 +2003,7 @@ def settle_bets(record, key="買い目"):
     res, ai = record["結果"], record.get("AI") or {}
     scratched = {no for no, rank in res["着順"].items() if rank in ("取消", "除外")}
     rows = []
-    # key="購入" は自分で実際に買った馬券（AI の回答とは別に記録する）
-    # key="市場買い目" は Android版が収集したときに市場の歪みから出した「AI なしの目安」
     for b in (record.get(key) if key in ("購入", "市場買い目") else ai.get(key)) or []:
-        # 枠連・枠単の組み合わせは枠番なので、取消の馬番とは照らさない
         if not b["券種"].startswith("枠") and set(b["組み合わせ"].split("-")) & scratched:
             ret, status = b["金額"], "返還"
         elif b["券種"] not in res["払戻"]:
@@ -2113,7 +2020,6 @@ def horse_rows(record):
     """キャリブレーション用に、馬ごとの (市場勝率, AI勝率, AI複勝率, 1着か, 複勝圏か) を作る。
     取消・除外の馬を除き、市場勝率と AI 勝率は残った馬で合計1にそろえ直す"""
     res, pred = record["結果"], record["AI"]["予想"]
-    # 馬番の順に並べる（足す順で小数の最後の桁が変わるので、Android版の並び＝数字の順にそろえる）
     runners = sorted((no for no, rank in res["着順"].items() if rank not in ("取消", "除外")),
                      key=lambda n: (0, int(n)) if n.isdigit() else (1, n))
     rows = []
@@ -2121,13 +2027,13 @@ def horse_rows(record):
         m = record["馬"].get(no, {}).get("市場勝率")
         a = pred.get(no)
         if m is None or a is None:
-            return []  # 欠けがあるレースは比較が公平でないので使わない
+            return []
         rows.append({"馬番": no, "市場": m / 100, "AI勝率": a["勝率"] / 100,
                      "AI複勝率": a["複勝率"] / 100, "着順": res["着順"][no]})
     sm, sa = _sum(r["市場"] for r in rows), _sum(r["AI勝率"] for r in rows)
     if sm <= 0 or sa <= 0:
-        return []  # AI の推定勝率がすべて0などで、そろえ直せない
-    place_n = 3 if len(runners) >= 8 else 2  # 7頭以下は複勝が2着まで
+        return []
+    place_n = 3 if len(runners) >= 8 else 2
     for r in rows:
         r["市場"] /= sm
         r["AI勝率"] /= sa
@@ -2155,7 +2061,6 @@ def calibration_table(pairs, edges):
     """(予測確率, 実績0/1) の組を区間に分け、件数・予測の平均・実績の割合を返す"""
     out = []
     for lo, hi in zip(edges[:-1], edges[1:]):
-        # 100% を超える推定（AI の書き誤り）は最後の区間に入れる
         sel = [(p, y) for p, y in pairs if lo <= p * 100 < hi or (hi == edges[-1] and p * 100 >= hi)]
         if sel:
             out.append((lo, hi, len(sel), _sum(p for p, _ in sel) / len(sel) * 100,
@@ -2169,7 +2074,6 @@ def _race_order(r):
 
 def compute_summary(records):
     """記録済みのレースから回収率・精度・キャリブレーションを計算する（数値だけ。Android版の computeSummary と同じ）"""
-    # 区間（ブートストラップ）は並び順で変わるので、race_id 順にそろえる（Android版と同じ値にするため）
     races = sorted((r for r in records if r.get("AI") and r.get("結果")), key=_race_order)
     out = {
         "n_races": len(races),
@@ -2179,19 +2083,15 @@ def compute_summary(records):
         "own_bets": None, "own_bet_rows": [], "market_bets": None, "market_bet_rows": [],
         "brier": None, "calib_win": None, "calib_place": None, "clv": None,
     }
-    # 自分で買った馬券（AI の回答が無いレースも含む）
     own_races = sorted((r for r in records if r.get("結果") and isinstance(r.get("購入"), list) and r["購入"]), key=_race_order)
     if own_races:
         out["own_bets"], out["own_bet_rows"] = _bet_summary(own_races, "購入")
-    # AI なしの目安（Android版が収集したときに市場の歪みから出した買い目。見送りのレースも数える）
     market_races = sorted((r for r in records if r.get("結果") and isinstance(r.get("市場買い目"), list)), key=_race_order)
     if market_races:
         out["market_bets"], out["market_bet_rows"] = _bet_summary(market_races, "市場買い目")
     if not races:
         return out
 
-    # ---- 回収率（期待値重視の買い目。的中重視の買い目は、それを記録したレースだけで別に） ----
-    # 的中重視だけで記録したレースは期待値重視に数えない。的中重視は #HIT を記録したか、買い方が的中重視・両方のレース
     ev_races = [r for r in races if r.get("買い方") != "hit"]
     if ev_races:
         out["bets"], out["bet_rows"] = _bet_summary(ev_races, "買い目")
@@ -2329,7 +2229,6 @@ def _bet_summary(races, key):
     if per_race:
         bets["spent"] = sum(x[0] for x in per_race)
         bets["ret"] = sum(x[1] for x in per_race)
-        # 返還だけで戻ったレースは的中に数えない
         bets["hit_races"] = sum(1 for x in per_race if x[2])
         lo, hi = bootstrap_ci(
             lambda idx: (sum(per_race[i][1] for i in idx) / s if (s := sum(per_race[i][0] for i in idx)) else None),
@@ -2348,7 +2247,6 @@ def _bet_summary(races, key):
 
 def _accuracy_summary(races, out):
     """推定確率の精度とキャリブレーション"""
-    # ---- 推定確率の精度 ----
     race_rows = [rows for r in races if (rows := horse_rows(r))]
     if race_rows:
         def brier(rows, key):
@@ -2471,7 +2369,6 @@ def run_import(path):
     """Android版で書き出した記録（JSON の配列）を output/records/ に取り込む。
     同じ race_id の記録が既にあれば、AI の回答・結果のうち手元に無いほうだけを足す"""
     p0 = Path(path)
-    # run.bat は自分のフォルダに移ってから動くので、相対パスは run.bat を実行したフォルダから探す
     if not p0.is_absolute() and not p0.exists() and os.environ.get("KEIBA_CWD"):
         p0 = Path(os.environ["KEIBA_CWD"]) / p0
     try:
@@ -2487,7 +2384,7 @@ def run_import(path):
     for r in items:
         r = migrate_record(r)
         if not isinstance(r, dict) or not r.get("race_id"):
-            skipped += 1  # 競馬場コードの分からないレースなど
+            skipped += 1
             continue
         p = record_path(r["race_id"])
         if p.exists():
@@ -2502,12 +2399,10 @@ def run_import(path):
                 if not cur.get(k) and r.get(k):
                     cur[k] = r[k]
                     changed = True
-                    # AI の回答を足すときは、記録したときの買い方と条件も足す（自分の馬券なら記録時刻）
                     extra = {"AI": ("買い方", "EV_MIN", "HIT_MIN", "HIT_EV_MIN", "予算", "予想オッズ"), "購入": ("購入時刻",)}.get(k, ())
                     for f in extra:
                         if r.get(f) is not None:
                             cur[f] = r[f]
-            # AI なしの目安は、見送り（空の配列）も記録なので、手元に無ければ足す
             if "市場買い目" not in cur and isinstance(r.get("市場買い目"), list):
                 cur["市場買い目"] = r["市場買い目"]
                 for f in ("市場記録時刻", "市場データ"):
@@ -2532,7 +2427,6 @@ def run_verify():
     today = now.strftime("%Y%m%d")
 
     def started(r):
-        # 今日のレースは発走の15分後から（まだ走っていないレースの結果ページを読みに行かない）
         if r["日付"] < today:
             return True
         if r["日付"] > today:
@@ -2543,7 +2437,6 @@ def run_verify():
         start = now.replace(hour=int(m.group(1)), minute=int(m.group(2)), second=0, microsecond=0)
         return (now - start).total_seconds() >= 15 * 60
 
-    # AI の回答や買った馬券がないレースも、あとで分析に使えるよう結果まで記録する（古いものは30日まで）
     month_ago = (now - timedelta(days=30)).strftime("%Y%m%d")
     pending = [r for r in recs if not r.get("結果") and started(r)
                and (r.get("AI") or r.get("購入") or str(r.get("日付", "")) >= month_ago)]
@@ -2555,7 +2448,6 @@ def run_verify():
             try:
                 for r in pending:
                     label = f"{r['日付']} {r['競馬場']} {r['レース番号']}R" + ("" if (r.get("AI") or r.get("購入")) else "（データのみ）")
-                    # 当日の傾向のために読んだ結果があれば、それを使う（同じページを読み直さない）
                     cached = OUTPUT_DIR / "results" / f"{r['race_id']}.json"
                     res = None
                     if cached.exists():
@@ -2584,7 +2476,6 @@ def run_verify():
     print(f"\n集計を保存しました: {OUTPUT_DIR / 'verify_summary.txt'}")
 
 
-# ========== メイン ==========
 
 def parse_args(argv):
     """コマンドライン引数 [競馬場] [レース番号] [日付] を解釈する"""
@@ -2614,7 +2505,6 @@ def main():
     print("=" * 60)
 
     cmd = sys.argv[1].lower() if len(sys.argv) >= 2 else ""
-    # run.bat に書き出したファイル（.json）をドラッグしたときは取り込む
     if cmd.endswith(".json"):
         run_import(sys.argv[1])
         return

@@ -5,10 +5,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-/**
- * 裏の処理（自動収集・答え合わせ・締切前の確認・バックアップなど）で起きたエラーを、端末の中に新しい順で MAX 件まで残す。
- * 画面の 設定 →「エラーの記録」で、画面側（JS）の記録と合わせて見られる
- */
 object ErrorLog {
     private const val MAX = 100
     private fun file(ctx: Context) = File(ctx.filesDir, "errors.json")
