@@ -1,6 +1,21 @@
-# 地方競馬データ収集（keiba-scraper）
+<div align="center">
 
-地方競馬の1レース分の出馬表・オッズ・各馬の直近5走を集めて、AI（Claude など）に貼り付ける予想用のテキストを作るツールです。テキストには、決めた予算と期待値の下限で回収率の高い買い目を選ばせる指示文も入っています。
+<h1>地方競馬データ収集（keiba-scraper）</h1>
+
+<p><b>地方競馬の1レース分の出馬表・オッズ・各馬の直近5走を集めて、AI（Claude など）に貼り付ける予想用のテキストを作るツールです。</b></p>
+
+<p>
+<a href="https://github.com/kotaooka/keiba-scraper/releases/tag/android-latest"><b>Android 版をダウンロード</b></a> ·
+<a href="#android版と-pc版"><b>Android版と PC版</b></a> ·
+<a href="#はじめかた"><b>はじめかた</b></a>
+</p>
+
+<p>
+<a href="https://github.com/kotaooka/keiba-scraper/actions/workflows/tests.yml"><img src="https://img.shields.io/github/actions/workflow/status/kotaooka/keiba-scraper/tests.yml?branch=main&style=flat&label=tests" alt="tests"></a>
+<img src="https://img.shields.io/badge/Android-APK-2E7D32?style=flat" alt="Android APK">
+<img src="https://img.shields.io/badge/Windows-Python-2E7D32?style=flat" alt="Windows Python">
+<a href="LICENSE"><img src="https://img.shields.io/github/license/kotaooka/keiba-scraper?style=flat&color=2E7D32" alt="License"></a>
+</p>
 
 <p>
 <img src="docs/screen_list.png" width="200" alt="レース一覧">
@@ -8,7 +23,11 @@
 <img src="docs/screen_horse.png" width="200" alt="AI の予想">
 </p>
 
-Android版の画面例です（馬名・オッズは試験用の架空のデータ）。
+<p><sub>Android版の画面例です（馬名・オッズは試験用の架空のデータ）。</sub></p>
+
+</div>
+
+テキストには、決めた予算と期待値の下限で回収率の高い買い目を選ばせる指示文も入っています。
 
 ## Android版と PC版
 
